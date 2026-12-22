@@ -1,6 +1,16 @@
 # Contributing to Corvio
 
-Corvio is MIT licensed and early. Code, themes, spelling rules, testing and bug reports all help.
+Corvio is MIT licensed and early. Code, themes, scenes, pixel art, jokes, spelling rules, testing and bug reports all help. So does improving anything that is already here: nothing is finished.
+
+| I can | Look at |
+|---|---|
+| Draw | [Skins](#skins-themes-and-scenes), [Crovious](#crovious) |
+| Pick colours | [Skins](#skins-themes-and-scenes) |
+| Write jokes | [Crovious](#crovious) |
+| Speak another language | [Languages](#languages) |
+| Sing or play | [Without code](#without-code) |
+| Write Rust | [Interface](#interface-cratescorvio-app), [Player](#player), [Platforms](#platforms) |
+| Do signal processing | [Sound and algorithms](#sound-and-algorithms-cratescorvio-core) |
 
 ## Start
 
@@ -41,12 +51,49 @@ The download is about 410 MB. Its songs are for measuring only and must never be
 
 ### Interface (`crates/corvio-app`)
 
-- Themes: make one in Settings > Theme, save it, and send the file. Text must stay readable; a test checks the contrast of built-in ones.
 - Choosing shortcut keys in Settings.
 - Dragging a word's start and end.
 - Keyboard and screen reader use. Try it and report what is missing.
 - 150% and 200% scaling, and small windows.
-- Moving Crovious: his shapes, joints and poses are ready in `art/crovious`.
+- A clearer Learn screen: people should see what to do next without reading.
+- Better score screens: which lines, which notes, and progress over weeks.
+- Speed: find something slow, measure it, make it faster.
+
+### Skins: themes and scenes
+
+A **theme** is a text file of colours and shape. A **scene** is what moves behind the notes as the song plays.
+
+New ones:
+
+- A theme of your own: Settings > Theme, change it, Save, then [share it](https://github.com/pranavshantagiri/corvio/issues/new?template=theme.yml). No programming.
+- A scene of your own: a few pixel art layers that repeat sideways, and about ten lines in `scene.rs`. Ideas: a train window, rain on a street, a stage with lights, under water, space.
+- Full skins like Winamp's, where buttons and panels are pictures too. Needs a design first; open an issue.
+- Scenes loaded from a folder, so nobody has to build the app to add one.
+
+Better versions of what is there:
+
+| Skin | What it needs |
+|---|---|
+| End credits | A cyclist riding along, as in the end of an old handheld game, drawn by you. A path to ride on. A small town at the end instead of the city |
+| Tokyo night | A skyline that looks like Tokyo: the tower, signs, trains going by. Twinkling windows |
+| Dusk | A drawn scene in place of the hills made in code |
+| Cream, Lavender | A scene each; they have none |
+| Black | Sharper details: better icons, meters and knobs |
+| All | Things that move with the beat or with your pitch |
+
+Text must stay readable, and a test checks the built-in ones. Art must be yours or under a licence that allows sharing, with its source added to [docs/CREDITS.md](docs/CREDITS.md). No pictures from games, films or artists without permission, and no generated art.
+
+### Crovious
+
+- Lines for him in `mascot.rs`. Dry, short, a crow with grudges. The pigeon is his rival.
+- Making him move: his shapes, joints and poses are ready in `art/crovious`.
+- Hats.
+
+### Player
+
+- Playlists and a queue, playing without gaps, even loudness between songs.
+- An equaliser, and a visualiser that isn't the usual bars.
+- Editing tags is welcome only if the original file is kept safe.
 
 ### Platforms
 

@@ -133,3 +133,11 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [ ] Replace the demo's computer voice with a real singer's
 - [ ] Signed installer; trademark search; website with a support link and the open problems from [CONTRIBUTING.md](CONTRIBUTING.md)
 - [ ] Version 1.0
+
+## After 1.0: Splitter
+An optional add-on, off by default. It separates a song into voice, drums, bass and the rest, on this computer.
+- [ ] Compare open models: quality, time per song without a graphics card, size, and whether the licence allows shipping them
+- [ ] Switch in Settings; ask before downloading the model, and show its size
+- [ ] Volume and mute for each part while playing; save parts as WAV; never change the song file
+- [ ] Use the separated voice for cleaner karaoke, pitch and word times; measure each against the built-in way
+- [ ] Edit parts: cut, fade and move pieces, if people ask for it
