@@ -34,9 +34,17 @@ pub struct Melody<'a> {
     pub scene: Option<(&'a crate::scene::Board, f32)>,
     /// Your pitch right now.
     pub live: Option<f32>,
+    /// Notes in a colour no scene has, instead of the song's.
+    pub pale_notes: bool,
+    /// A dark rim around the notes.
+    pub note_edge: bool,
     /// Write note names beside the lines.
     pub names: bool,
 }
+
+/// Notes in front of a scene. The scenes are blue, orange, purple and dark.
+const PALE: Color32 = Color32::from_rgb(0xD6, 0xF5, 0xEC);
+const PALE_NOW: Color32 = Color32::WHITE;
 
 /// The melody scrolling past a fixed line, with your voice drawn over it.
 pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
@@ -91,13 +99,19 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
             y - half..=y + half,
         );
         let now = n.start <= m.pos && m.pos < n.end;
-        let fill = if now {
-            th().song
-        } else {
-            th().song
-                .gamma_multiply(if n.end < m.pos { 0.35 } else { 0.65 })
+        let over = n.end < m.pos;
+        let busy = m.scene.is_some_and(|s| s.0.busy());
+        // On a picture, see-through notes would take on its colours.
+        let (bar, fill) = match (busy && m.pale_notes, now) {
+            (true, true) => (bar.expand(1.5), PALE_NOW),
+            (true, false) if over => (bar, PALE.gamma_multiply(0.45)),
+            (true, false) => (bar, PALE),
+            (false, true) => (bar, th().song),
+            (false, false) if over => (bar, th().song.gamma_multiply(0.35)),
+            (false, false) if busy => (bar, th().song),
+            (false, false) => (bar, th().song.gamma_multiply(0.65)),
         };
-        if m.scene.is_some_and(|s| s.0.busy()) {
+        if m.note_edge {
             painter.rect_filled(bar.expand(2.5), round + 2.5, th().well);
         }
         painter.rect_filled(bar, round, fill);

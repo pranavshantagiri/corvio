@@ -498,6 +498,8 @@ impl App {
                 scene: board,
                 live,
                 names: self.set.note_names,
+                pale_notes: self.set.pale_notes,
+                note_edge: self.set.note_edge,
             },
             size,
         );

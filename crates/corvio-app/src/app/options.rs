@@ -410,6 +410,8 @@ impl App {
                     let mut dark = self.set.scene_dark * 100.0;
                     num(ui, "Dimming", &mut dark, 0.0..=90.0, 1.0, "%");
                     self.set.scene_dark = dark / 100.0;
+                    yes(ui, "Pale notes", &mut self.set.pale_notes);
+                    yes(ui, "Note borders", &mut self.set.note_edge);
                 });
             },
         );

@@ -4,6 +4,12 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Notes that stand out from a scene
+- **What:** in front of a picture scene, notes are pale and solid, with no border. Settings > Theme can give them the song's colour or a border instead. Released as 0.1.0-alpha.3.
+- **Why:** the owner saw orange notes vanish among Tokyo night's orange windows, and found the border a matter of taste. Any scene can go with any theme, so the colour has to suit the scenes, not the theme.
+- **Checked:** screenshots over day sea, sunset, forest and city; all tests.
+- **Not tested:** the singer's own line over pale notes, with a real voice.
+
 ### Released 0.1.0-alpha.2
 - **What:** one file, `Corvio.exe`, and the same in a zip with the licences. It is marked as the latest release so the download link in the README always works.
 - **Checked on the release file:** it starts, plays the demo, removes its Start menu entry and opens the licences. GitHub accepts the three feedback forms. All 80 tests pass.

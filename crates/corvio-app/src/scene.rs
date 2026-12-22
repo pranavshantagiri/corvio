@@ -179,7 +179,7 @@ impl Board {
         p.rect_filled(foot, 0.0, th().well.gamma_multiply(0.6));
     }
 
-    /// Whether notes need a dark rim to be seen on it.
+    /// Whether it is a picture, which can hide notes in its own colours.
     pub fn busy(&self) -> bool {
         !self.layers.is_empty()
     }
