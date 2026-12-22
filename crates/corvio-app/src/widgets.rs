@@ -54,8 +54,11 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
     let step = (bottom - top) / (hi - lo) as f32;
     let y_of = |midi: f32| bottom - (midi - lo as f32) * step;
 
+    if th().simple {
+        evening(&painter, rect);
+    }
     // A line for each natural C and G is enough to read height by.
-    for n in lo..=hi {
+    for n in (lo..=hi).filter(|_| !th().simple) {
         if matches!(n.rem_euclid(12), 0 | 7) {
             let y = y_of(n as f32);
             painter.hline(rect.x_range(), y, Stroke::new(1.0, faint(0.012)));
@@ -70,7 +73,12 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
             }
         }
     }
-    let half = (step * 0.55).clamp(4.0, 9.0);
+    let half = if th().simple {
+        (step * 0.7).clamp(6.0, 13.0)
+    } else {
+        (step * 0.55).clamp(4.0, 9.0)
+    };
+    let round = if th().simple { half } else { 2.0 };
     let from = m.notes.partition_point(|n| n.end < t0);
     for n in m.notes[from..].iter().take_while(|n| n.start < t1) {
         let y = y_of((n.midi + m.key) as f32);
@@ -85,7 +93,7 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
             th().song
                 .gamma_multiply(if n.end < m.pos { 0.35 } else { 0.65 })
         };
-        painter.rect_filled(bar, 2.0, fill);
+        painter.rect_filled(bar, round, fill);
     }
 
     // Words, each at the moment it is sung.
@@ -149,6 +157,71 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
     }
 }
 
+/// Hills under an evening sky. Still, so it costs nothing.
+pub fn evening(p: &egui::Painter, rect: Rect) {
+    let t = th();
+    let mix = |a: Color32, b: Color32, by: f32| -> Color32 {
+        (egui::Rgba::from(a) * (1.0 - by) + egui::Rgba::from(b) * by).into()
+    };
+    let round = (t.corner as f32).min(rect.height() * 0.2);
+    p.rect_filled(rect, round, t.well);
+    // A band from `top` to `bottom` (0 is the upper edge), each a height and
+    // a colour for a place along the width.
+    let band = |top: &dyn Fn(f32) -> f32, bottom: f32, from: Color32, to: Color32| {
+        const STEPS: u32 = 64;
+        let mut m = egui::Mesh::default();
+        for i in 0..=STEPS {
+            let f = i as f32 / STEPS as f32;
+            let x = rect.left() + rect.width() * f;
+            m.colored_vertex(Pos2::new(x, top(f)), from);
+            m.colored_vertex(Pos2::new(x, bottom), to);
+            if i > 0 {
+                let k = i * 2;
+                m.add_triangle(k - 2, k - 1, k);
+                m.add_triangle(k - 1, k, k + 1);
+            }
+        }
+        p.add(m);
+    };
+    let height = |part: f32| rect.top() + rect.height() * part;
+    // Meshes have square corners, so they stop short of the round ones.
+    let foot = rect.bottom() - round;
+    let glow = mix(t.well, t.throat, 0.42);
+    band(
+        &|_| height(0.0) + round,
+        height(0.78).min(foot),
+        t.well,
+        glow,
+    );
+    // Two steps that share no pattern leave no clumps or rows.
+    for i in 1..46 {
+        let along = (i as f32 * 0.754_878).fract();
+        let down = (i as f32 * 0.569_84).fract() * 0.55;
+        let at = rect.min + Vec2::new(rect.width() * along, 8.0 + rect.height() * down);
+        let size = if i % 5 == 0 { 1.9 } else { 1.1 };
+        p.circle_filled(at, size, t.text.gamma_multiply(0.55));
+    }
+    let hill = |at: f32, waves: f32, shift: f32| {
+        move |f: f32| {
+            let wave = (f * waves * std::f32::consts::TAU + shift).sin();
+            (height(at + 0.07 * wave)).min(foot)
+        }
+    };
+    let (far, near) = (mix(t.key, glow, 0.55), t.panel);
+    band(&hill(0.66, 1.3, 0.4), foot, far, mix(far, near, 0.6));
+    let ground = mix(t.case, t.well, 0.3);
+    band(&hill(0.80, 2.1, 2.6), foot, ground, ground);
+    let base = Rect::from_min_max(Pos2::new(rect.left(), foot - 0.5), rect.max);
+    let r = round as u8;
+    let corners = egui::CornerRadius {
+        nw: 0,
+        ne: 0,
+        sw: r,
+        se: r,
+    };
+    p.rect_filled(base, corners, ground);
+}
+
 /// Waveform with lyric-line spans, selection and playhead.
 /// Returns a seek fraction (0..1) when clicked/dragged.
 pub fn waveform(
@@ -169,7 +242,8 @@ pub fn waveform(
     }
     let x_of = |t: f64| rect.left() + (t / duration) as f32 * rect.width();
 
-    for (i, &(s, e)) in spans.iter().enumerate() {
+    let simple = th().simple;
+    for (i, &(s, e)) in spans.iter().enumerate().filter(|_| !simple) {
         let fill = if Some(i) == selected {
             th().select.gamma_multiply(0.35)
         } else if i % 2 == 0 {
@@ -185,7 +259,21 @@ pub fn waveform(
     let half = rect.height() * 0.45;
     let cols = rect.width().max(1.0) as usize;
     let color = th().text.gamma_multiply(0.6);
-    for c in 0..cols {
+    // Chunky bars, coloured up to where the song is.
+    const BAR: usize = 7;
+    for c in (0..cols / BAR).filter(|_| simple) {
+        let part = |c: usize| (c * BAR * peaks.len() / cols).min(peaks.len());
+        let loud = peaks[part(c)..part(c + 1).max(part(c) + 1).min(peaks.len())]
+            .iter()
+            .fold(0f32, |m, p| m.max(p.1).max(-p.0));
+        let x = rect.left() + (c * BAR) as f32 + BAR as f32 * 0.5;
+        let tall = (loud * half).max(2.0);
+        let bar = Rect::from_center_size(Pos2::new(x, mid), Vec2::new(4.0, tall * 2.0));
+        let sung = x < x_of(playhead_secs);
+        let color = if sung { th().song } else { th().key };
+        painter.rect_filled(bar, 2.0, color);
+    }
+    for c in (0..cols).filter(|_| !simple) {
         let b = c * peaks.len() / cols;
         let (lo, hi) = peaks[b.min(peaks.len() - 1)];
         let x = rect.left() + c as f32 + 0.5;

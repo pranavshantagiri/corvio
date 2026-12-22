@@ -4,6 +4,14 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Dusk rebuilt, and Crovious dressed for every theme
+- **What:** Dusk is now the simple, playful theme: an evening sky, chunky buttons, rounder letters, a colour for each mode, and rarely used controls put away under More, Options, and Singer, key, speed. Crovious takes his feathers, throat and beak from the theme. All of it can be set in a theme file or in Settings > Theme.
+- **Why:** the owner called the old theme poor, and wanted it kept as the simpler, more childish choice, with the mascot fitted to every theme.
+- **How:** his picture now comes with maps of which part each pixel belongs to, made by `tools/make_crovious.py` from the owner's `perch.svg`, so his edges stay smooth in any colour. The sky is drawn once and does not move.
+- **Changed along the way:** the first version was all one blue, its numerals sat unevenly in the clock, and two switches shared one state.
+- **Checked:** tests that he wears every built-in theme and stands out from what is behind him, that text stays readable, and that theme files survive saving; screenshots of all four themes.
+- **Not tested:** small windows, or 150% and 200% scaling.
+
 ### New word finder
 - **What:** words are placed by learning what this singer's letters sound like from the song itself. See [DESIGN.md](DESIGN.md), section 5.
 - **Why:** the owner saw words out of step and held words missed. The old guess shared a line out by syllables.

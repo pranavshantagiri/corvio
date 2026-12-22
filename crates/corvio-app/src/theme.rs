@@ -33,14 +33,23 @@ pub struct Theme {
     /// The singer: their pitch, takes and record button.
     pub you: Color32,
     pub miss: Color32,
+    /// Crovious: feathers, throat, beak.
+    pub crow: Color32,
+    pub throat: Color32,
+    pub beak: Color32,
     pub corner: u8,
     /// Buttons have a lit top edge and sink when pressed.
     pub bevel: bool,
+    /// Chunky buttons, and controls few people need are put away.
+    pub simple: bool,
 }
 
 const fn c(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
+
+/// The largest corner a theme can have.
+pub const MOST_ROUND: u8 = 16;
 
 pub const BLACK: Theme = Theme {
     case: c(0x141414),
@@ -55,26 +64,34 @@ pub const BLACK: Theme = Theme {
     song: c(0xFFAA3C),
     you: c(0x4FD1B5),
     miss: c(0xF07F6A),
+    crow: c(0x3A4056),
+    throat: c(0x872BE9),
+    beak: c(0xFFAE36),
     corner: 3,
     bevel: true,
+    simple: false,
 };
 
-/// The look of the first alpha.
+/// Simple and playful: evening colours, chunky buttons and fewer controls.
 const DUSK: Theme = Theme {
-    case: c(0x1D2433),
-    panel: c(0x273043),
-    well: c(0x151B27),
-    key: c(0x37435D),
-    edge: c(0x1A2130),
-    text: c(0xE8ECF3),
-    weak: c(0x95A0B8),
-    lit: c(0xAFC2EC),
-    select: c(0x465882),
-    song: c(0xF2B84B),
-    you: c(0x4FD1B5),
-    miss: c(0xF07F6A),
-    corner: 5,
-    bevel: false,
+    case: c(0x2A2C5E),
+    panel: c(0x383B78),
+    well: c(0x1F2150),
+    key: c(0x5A5FB0),
+    edge: c(0x1C1E45),
+    text: c(0xF7F5FF),
+    weak: c(0xB9BCEB),
+    lit: c(0xFFD166),
+    select: c(0x6A5FC0),
+    song: c(0xFFC857),
+    you: c(0x5FE0B7),
+    miss: c(0xFF8C94),
+    crow: c(0x1B1D44),
+    throat: c(0xFF7DA6),
+    beak: c(0xFFB93B),
+    corner: 16,
+    bevel: true,
+    simple: true,
 };
 
 const LAVENDER: Theme = Theme {
@@ -90,8 +107,12 @@ const LAVENDER: Theme = Theme {
     song: c(0xC79BF0),
     you: c(0x63D6B8),
     miss: c(0xF07F6A),
+    crow: c(0x4A4170),
+    throat: c(0xC79BF0),
+    beak: c(0xFFB45A),
     corner: 3,
     bevel: true,
+    simple: false,
 };
 
 const CREAM: Theme = Theme {
@@ -107,8 +128,12 @@ const CREAM: Theme = Theme {
     song: c(0x964800),
     you: c(0x006458),
     miss: c(0xA5301C),
+    crow: c(0x292D3B),
+    throat: c(0x00796A),
+    beak: c(0xE08A1E),
     corner: 3,
     bevel: true,
+    simple: false,
 };
 
 pub const BUILT_IN: [(&str, Theme); 4] = [
@@ -127,7 +152,7 @@ pub fn th() -> Theme {
 
 impl Theme {
     /// File key, name in Settings, value.
-    pub fn colours(&mut self) -> [(&'static str, &'static str, &mut Color32); 12] {
+    pub fn colours(&mut self) -> [(&'static str, &'static str, &mut Color32); 15] {
         [
             ("case", "Window", &mut self.case),
             ("panel", "Panels", &mut self.panel),
@@ -141,6 +166,9 @@ impl Theme {
             ("song", "Song", &mut self.song),
             ("you", "Singer", &mut self.you),
             ("miss", "Missed, stop", &mut self.miss),
+            ("crow", "Crovious", &mut self.crow),
+            ("throat", "His throat", &mut self.throat),
+            ("beak", "His beak", &mut self.beak),
         ]
     }
 
@@ -152,8 +180,9 @@ impl Theme {
             };
             let (k, v) = (k.trim(), v.trim());
             match k {
-                "corner" => t.corner = v.parse().unwrap_or(t.corner).min(12),
+                "corner" => t.corner = v.parse().unwrap_or(t.corner).min(MOST_ROUND),
                 "bevel" => t.bevel = v == "yes",
+                "simple" => t.simple = v == "yes",
                 _ => {
                     let hex = v.strip_prefix('#').filter(|h| h.len() == 6);
                     let hex = hex.and_then(|h| u32::from_str_radix(h, 16).ok());
@@ -173,12 +202,25 @@ impl Theme {
         for (k, _, v) in self.colours() {
             out += &format!("{k} = #{:02X}{:02X}{:02X}\n", v.r(), v.g(), v.b());
         }
-        let bevel = if self.bevel { "yes" } else { "no" };
-        out + &format!("corner = {}\nbevel = {bevel}\n", self.corner)
+        let word = |on: bool| if on { "yes" } else { "no" };
+        let (bevel, simple) = (word(self.bevel), word(self.simple));
+        out + &format!(
+            "corner = {}\nbevel = {bevel}\nsimple = {simple}\n",
+            self.corner
+        )
     }
 
     pub fn is_light(self) -> bool {
         brightness(self.panel) > 0.5
+    }
+
+    /// The font that suits it, for those who have not chosen one.
+    pub fn font(self) -> &'static str {
+        if self.simple {
+            "Trebuchet Bold"
+        } else {
+            "Bahnschrift"
+        }
     }
 
     /// Make this the theme in use.
@@ -189,6 +231,11 @@ impl Theme {
             Visuals::light()
         } else {
             Visuals::dark()
+        };
+        let (text_size, roomy) = if self.simple {
+            (text_size + 2.0, true)
+        } else {
+            (text_size, roomy)
         };
         let edge = Stroke::new(1.0, self.edge);
         v.panel_fill = self.case;
@@ -202,7 +249,11 @@ impl Theme {
         v.selection.stroke = Stroke::new(1.0, self.text);
         v.hyperlink_color = self.song;
         v.slider_trailing_fill = true;
-        v.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 0.55 };
+        v.handle_shape = if self.simple {
+            egui::style::HandleShape::Circle
+        } else {
+            egui::style::HandleShape::Rect { aspect_ratio: 0.55 }
+        };
         v.widgets.noninteractive.fg_stroke.color = self.text;
         // egui mixes text halfway to this colour for secondary text.
         let far = |t: u8, w: u8| (2 * w as i32 - t as i32).clamp(0, 255) as u8;
@@ -246,7 +297,8 @@ impl Theme {
             s.spacing.interact_size.y = text_size + 11.0 + more;
             s.spacing.icon_width = text_size + 3.0;
             s.spacing.button_padding = Vec2::new(10.0, 4.0 + more * 0.5);
-            s.spacing.item_spacing = Vec2::new(6.0, 4.0 + more * 0.5);
+            let gap = if self.simple { 8.0 } else { 6.0 };
+            s.spacing.item_spacing = Vec2::new(gap, 4.0 + more * 0.5);
             s.animation_time = 0.0;
         });
     }
@@ -305,8 +357,26 @@ mod tests {
     #[test]
     fn bad_lines_keep_the_default() {
         let t = Theme::parse("panel = red\nnonsense\ncorner = 99\nsong = #123456\nyou = #12");
-        assert_eq!((t.panel, t.corner, t.song), (BLACK.panel, 12, c(0x123456)));
+        assert_eq!(
+            (t.panel, t.corner, t.song),
+            (BLACK.panel, MOST_ROUND, c(0x123456))
+        );
         assert_eq!(t.you, BLACK.you);
+    }
+
+    /// Crovious must not sink into the wall behind him.
+    #[test]
+    fn crovious_stands_out() {
+        for (name, t) in BUILT_IN {
+            // In a simple theme the moon is behind him.
+            let back = if t.simple {
+                crate::mascot::moon(t)
+            } else {
+                t.case
+            };
+            let (a, b) = (brightness(t.crow), brightness(back));
+            assert!((a - b).abs() > 0.13, "{name}: {a:.2} on {b:.2}");
+        }
     }
 
     /// Text must stay readable on every surface it is drawn on.

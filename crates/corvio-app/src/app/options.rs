@@ -72,15 +72,22 @@ impl App {
     /// Bring colours, sizes and fonts in line with the settings.
     pub(super) fn apply_look(&mut self, ctx: &egui::Context) {
         let s = &self.set;
-        let fonts_now = (s.font.clone(), s.lyric_font.clone());
+        let theme = self.chosen_theme();
+        let font = |name: &str| match name {
+            fonts::BY_THEME => theme.font().to_string(),
+            name => name.to_string(),
+        };
+        let fonts_now = (font(&s.font), font(&s.lyric_font));
         if self.fonts_in_use.as_ref() != Some(&fonts_now) {
             fonts::install(ctx, &fonts_now.0, &fonts_now.1);
             self.fonts_in_use = Some(fonts_now);
         }
-        let look = (self.chosen_theme(), s.text_size as f32, s.roomy);
+        let look = (theme, s.text_size as f32, s.roomy);
         if self.look_in_use != Some(look) {
             look.0.apply(ctx, look.1, look.2);
             self.look_in_use = Some(look);
+            // Crovious changes with it.
+            self.crow = None;
         }
     }
 
@@ -306,9 +313,17 @@ impl App {
                     .min_col_width(170.0)
                     .show(ui, |ui| {
                         let mut corner = t.corner as f64;
-                        num(ui, "Corners", &mut corner, 0.0..=12.0, 1.0, " px");
+                        num(
+                            ui,
+                            "Corners",
+                            &mut corner,
+                            0.0..=theme::MOST_ROUND as f64,
+                            1.0,
+                            " px",
+                        );
                         t.corner = corner as u8;
                         yes(ui, "Raised buttons", &mut t.bevel);
+                        yes(ui, "Simple", &mut t.simple);
                         yes(ui, "Cover behind the song name", &mut self.set.backdrop);
                         let mut dark = self.set.backdrop_dark * 100.0;
                         num(ui, "Cover dimming", &mut dark, 40.0..=95.0, 1.0, "%");

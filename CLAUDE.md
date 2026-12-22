@@ -24,8 +24,8 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 - The same on 79 real songs (30 s the first time, then 10 s; needs `python tools/get_jamendo.py` once; `--fresh` after changing `words::listen`, `--each` per song, `--old` for the old guess, `try=gap:1,gap:2` to compare settings, `--search=50` to tune without English): `cargo run --offline -q -p corvio-core --example word_check -- bench/jamendo`
 - Icon: `python tools/make_icon.py`
 - Without a window: `cargo run --offline -q -p corvio-core --example coach_check -- "demo/Corvio Demo - Line by Line.wav"`
-- Crovious's source shapes, joints and poses: `art/crovious`. The app uses one picture of him, `crates/corvio-app/assets/crovious.png`.
+- Crovious's source shapes, joints and poses: `art/crovious`. `python tools/make_crovious.py` draws `perch.svg` into `crates/corvio-app/assets/crovious.png`, with maps so that `mascot.rs` can colour him by theme.
 - Test the GUI on a copy of the exe with a `CorvioData` folder beside it, so the user's library is untouched. Without that folder it opens the real one. A covered window does not repaint, so test one at a time.
 - Run the app without devices: set `CORVIO_TEST_MIC` to a WAV; it becomes the microphone and playback is silent. `python demo/make_demo.py vocal.wav` writes a matching voice.
-- Colours come from `th()` only, never written into a screen. `th().song` is the song, `th().you` is the singer.
+- Colours come from `th()` only, never written into a screen. `th().song` is the song, `th().you` is the singer. `th().simple` themes (Dusk) have chunky buttons and put rarely used controls away; check both kinds after changing a screen.
 - Audio devices may be unavailable in agent sessions. Say so; don't claim live audio was tested.

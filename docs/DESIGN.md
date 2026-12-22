@@ -6,7 +6,7 @@ Written 22 December 2026 after the first alpha was used on real songs. Tasks are
 
 | Reported | Cause found | Direction |
 |---|---|---|
-| Feels soft; the black look was better | Blue-grey fills, big rounded shapes, wide empty space | Black theme by default; the current look stays as a theme called Dusk |
+| Feels soft; the black look was better | Blue-grey fills, big rounded shapes, wide empty space | Black theme by default; a rebuilt, simpler and more playful Dusk as the other choice |
 | Buttons look wonky | The interface font sits 0.16 of its size above the middle of its line (3 px at the old tab size). The menu bar also cut the padding to 2 px and mixed two text sizes. Both fixed. Heights also vary: 30, 36, 38, 40, 44 | Centre labels by the height of their capitals; one set of sizes |
 | Song name and lyrics look cheap | Plain text on a flat panel, no picture | A song header built on the cover art |
 | Text sounds like AI | Every control had a sentence explaining it | Labels only. No slogans or descriptions inside the app |
@@ -33,7 +33,7 @@ Written 22 December 2026 after the first alpha was used on real songs. Tasks are
 
 **Buttons that feel pressed.** A light top edge and dark bottom edge at rest. On press the light flips, the face darkens and the label moves down 1 px, at once, with no fade. Switches that stay on stay pressed in and light up amber. Playback buttons use drawn symbols; words are kept for actions a symbol can't explain.
 
-**Themes.** Black (default), Dusk (the alpha's look), and later Light and user themes. A theme is one small text file of colours, corner size and font. Skins with pictures come after that.
+**Themes.** Black (default), Lavender, Cream, and Dusk: the simple one, with an evening sky, chunky buttons and fewer controls showing. Crovious is coloured by the theme. A theme is one small text file of colours, corner size and font. Skins with pictures come after that.
 
 **Words in the app.** Name the thing or the action. No descriptions under buttons, no encouragement, no jokes. Full sentences only for errors, and there they say what to do.
 

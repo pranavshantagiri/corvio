@@ -3,6 +3,8 @@
 
 use egui::{Color32, Pos2, Rect, TextureHandle, Ui, Vec2};
 
+use crate::theme::{shade, Theme};
+
 /// Where the ledge he grips crosses the picture, from its top.
 const LEDGE: f32 = 0.941;
 /// How far down his beak is.
@@ -10,16 +12,63 @@ const BEAK: f32 = 0.369;
 /// Width over height.
 const SHAPE: f32 = 0.927;
 
-pub fn load(ctx: &egui::Context) -> Option<TextureHandle> {
+/// The colours his picture is drawn in: feathers, wing, throat, shoulder,
+/// beak, lower beak.
+const DRAWN: [[u8; 3]; 6] = [
+    [0x29, 0x2D, 0x3B],
+    [0x16, 0x18, 0x20],
+    [0x87, 0x2B, 0xE9],
+    [0x1D, 0x20, 0x2B],
+    [0xFF, 0xAE, 0x36],
+    [0xCD, 0x84, 0x1B],
+];
+
+/// Crovious in the colours of a theme. The file holds three pictures, one
+/// above the other: him, and two maps of how much of each pixel is which
+/// part (red, green, blue). `tools/make_crovious.py` draws it.
+fn dressed(sheet: &[u8], t: Theme) -> Vec<u8> {
+    let new = [
+        t.crow,
+        shade(t.crow, -0.45),
+        t.throat,
+        shade(t.crow, -0.28),
+        t.beak,
+        shade(t.beak, -0.2),
+    ];
+    let change: [[f32; 3]; 6] = std::array::from_fn(|part| {
+        std::array::from_fn(|i| new[part][i] as f32 - DRAWN[part][i] as f32)
+    });
+    let third = sheet.len() / 3;
+    let (mut him, maps) = (sheet[..third].to_vec(), &sheet[third..]);
+    for (at, px) in him.chunks_exact_mut(4).enumerate() {
+        for (part, by) in change.iter().enumerate() {
+            let share = maps[(part / 3) * third + at * 4 + part % 3] as f32 / 255.0;
+            for i in 0..3 {
+                px[i] = (px[i] as f32 + share * by[i]).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    him
+}
+
+pub fn load(ctx: &egui::Context, t: Theme) -> Option<TextureHandle> {
     let bytes = include_bytes!("../assets/crovious.png");
-    let pic = image::load_from_memory(bytes).ok()?.to_rgba8();
-    let size = [pic.width() as usize, pic.height() as usize];
+    let sheet = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let size = [sheet.width() as usize, sheet.height() as usize / 3];
     let options = egui::TextureOptions {
         mipmap_mode: Some(egui::TextureFilter::Linear),
         ..egui::TextureOptions::LINEAR
     };
-    let pic = egui::ColorImage::from_rgba_unmultiplied(size, pic.as_raw());
+    let him = dressed(sheet.as_raw(), t);
+    let pic = egui::ColorImage::from_rgba_unmultiplied(size, &him);
     Some(ctx.load_texture("crovious", pic, options))
+}
+
+/// The colour of the moon in simple themes.
+pub fn moon(t: Theme) -> Color32 {
+    let mix = |a: u8, b: u8| ((a as u16 * 3 + b as u16 * 2) / 5) as u8;
+    let (a, b) = (t.lit, t.text);
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
 }
 
 /// His size when `height` is what shows above the ledge.
@@ -123,6 +172,23 @@ impl Talk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn he_wears_the_theme() {
+        use crate::theme::BUILT_IN;
+        let bytes = include_bytes!("../assets/crovious.png");
+        let sheet = image::load_from_memory(bytes).unwrap().to_rgba8();
+        for (name, t) in BUILT_IN {
+            let him = dressed(sheet.as_raw(), t);
+            let count = |c: Color32| {
+                let near = |p: &&[u8]| p[3] == 255 && (0..3).all(|i| p[i].abs_diff(c[i]) < 4);
+                him.chunks_exact(4).filter(near).count()
+            };
+            assert!(count(t.crow) > 20_000, "{name}: {}", count(t.crow));
+            assert!(count(t.throat) > 1_000, "{name}: {}", count(t.throat));
+            assert!(count(t.beak) > 3_000, "{name}: {}", count(t.beak));
+        }
+    }
 
     #[test]
     fn he_introduces_himself_and_does_not_repeat_at_once() {

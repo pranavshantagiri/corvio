@@ -80,17 +80,34 @@ impl App {
         let (mut dialog, mut demo) = (false, false);
         let mut perch = None;
         if self.set.crovious {
+            // In a simple theme he is bigger, with the moon behind him.
+            let tall = if th().simple {
+                (ui.available_height() * 0.36).clamp(118.0, 250.0)
+            } else {
+                118.0
+            };
+            if th().simple {
+                // It runs on below the panel, whose corners are round.
+                let mut sky = ui.available_rect_before_wrap();
+                sky.set_height(tall + 40.0);
+                widgets::evening(ui.painter(), sky);
+            }
             // He sits on the edge of the panel below, so no gap.
             let gap = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
                     let (seat, r) =
-                        ui.allocate_exact_size(crate::mascot::size(118.0), egui::Sense::click());
+                        ui.allocate_exact_size(crate::mascot::size(tall), egui::Sense::click());
                     r.widget_info(|| {
                         let on = ui.is_enabled();
                         egui::WidgetInfo::labeled(egui::WidgetType::Button, on, "Crovious")
                     });
                     perch = Some(seat);
+                    if th().simple {
+                        let at = seat.center() - Vec2::new(0.0, tall * 0.04);
+                        let c = crate::mascot::moon(th());
+                        ui.painter().circle_filled(at, tall * 0.45, c);
+                    }
                     if r.clicked() {
                         // The first click brings his box back, the next ones
                         // get another line out of him.
@@ -162,7 +179,7 @@ impl App {
         );
         if let Some(seat) = perch {
             if self.crow.is_none() {
-                self.crow = crate::mascot::load(ui.ctx());
+                self.crow = crate::mascot::load(ui.ctx(), th());
             }
             if let Some(crow) = &self.crow {
                 crate::mascot::sit(ui, seat, crow);
@@ -248,14 +265,19 @@ impl App {
 
         let side = height - 16.0;
         let art = egui::Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::splat(side));
-        p.rect_filled(art.expand(1.0), 0.0, t.edge);
+        if !t.simple {
+            p.rect_filled(art.expand(1.0), 0.0, t.edge);
+        }
         match &song.cover {
             Some(c) => {
                 let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                p.image(c.id(), art, uv, Color32::WHITE);
+                let round = if t.simple { t.corner } else { 0 };
+                let art = egui::epaint::RectShape::filled(art, round, Color32::WHITE);
+                p.add(art.with_texture(c.id(), uv));
             }
             None => {
-                p.rect_filled(art, 0.0, shade(t.key, -0.2));
+                let round = if t.simple { t.corner } else { 0 };
+                p.rect_filled(art, round, shade(t.key, -0.2));
                 let first = song.title.chars().next().unwrap_or(' ').to_uppercase();
                 p.text(
                     art.center(),
@@ -286,7 +308,7 @@ impl App {
             by += &format!("   {a}");
         }
         line(&mut left, RichText::new(by));
-        if height > 80.0 {
+        if height > 80.0 && !t.simple {
             line(&mut left, RichText::new(&song.format).small());
         }
 
@@ -297,14 +319,18 @@ impl App {
                 .max_rect(rect.shrink2(Vec2::new(8.0, 0.0)))
                 .layout(egui::Layout::right_to_left(Align::Center)),
         );
-        right.spacing_mut().item_spacing.x = 2.0;
-        for (way, name) in [
-            (Way::Learn, "Learn"),
-            (Way::Along, "Karaoke"),
-            (Way::Listen, "Listen"),
+        right.spacing_mut().item_spacing.x = if t.simple { 8.0 } else { 2.0 };
+        for (way, name, color) in [
+            (Way::Learn, "Learn", t.throat),
+            (Way::Along, "Karaoke", t.you),
+            (Way::Listen, "Listen", t.song),
         ] {
             let on = self.way == way;
-            let k = Key::new(name).on(on).min_size(Vec2::new(96.0, 32.0));
+            let tall = if t.simple { 40.0 } else { 32.0 };
+            let mut k = Key::new(name).on(on).min_size(Vec2::new(96.0, tall));
+            if t.simple && on {
+                k = k.fill(color);
+            }
             if right.add_enabled(on || !busy, k).clicked() {
                 self.way = way;
             }
@@ -336,7 +362,7 @@ impl App {
             (ui.available_height() * 0.38).clamp(120.0, 420.0)
         } else {
             // Whatever the words leave free.
-            let words = self.set.lyric_size as f32 * 2.1 + 52.0;
+            let words = self.set.lyric_size as f32 * 2.1 + if th().simple { 74.0 } else { 52.0 };
             (ui.available_height() - words - 54.0).clamp(130.0, 620.0)
         };
         let title = match self.lane.unit {
@@ -740,6 +766,12 @@ impl App {
             }
         });
         ui.add_space(6.0);
+        if th().simple {
+            ui.switch(&mut self.learn_extras, "Options");
+            if !self.learn_extras {
+                return;
+            }
+        }
         egui::Grid::new("coach_options")
             .num_columns(2)
             .spacing([16.0, 6.0])
@@ -816,7 +848,11 @@ impl App {
                 ui.label(RichText::new(widgets::fmt_clock(duration)).weak());
             });
             ui.add_space(8.0);
-            if wide {
+            let simple = th().simple;
+            if simple {
+                ui.switch(&mut self.extras, "Singer, key, speed");
+            }
+            if wide && !simple {
                 self.song_settings(ui, busy, quiet_ok, centre);
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -828,7 +864,7 @@ impl App {
                 ui.label(RichText::new("Volume").weak());
             });
         });
-        if !wide {
+        if (!wide && !th().simple) || (th().simple && self.extras) {
             ui.add_space(4.0);
             ui.horizontal(|ui| self.song_settings(ui, busy, quiet_ok, centre));
         }

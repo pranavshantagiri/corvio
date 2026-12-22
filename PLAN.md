@@ -32,6 +32,8 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Every colour, corners, bevel, fonts, text sizes, spacing
 - [x] Start screen, playback, singing, lyrics, library, frame rates
 - [x] Themes as text files that can be shared
+- [x] Dusk rebuilt as the simple, playful theme
+- [x] Crovious coloured by every theme
 - [ ] Choose shortcut keys
 
 **Check:** screenshots of every screen beside the first version; every label centred to within 1 px.

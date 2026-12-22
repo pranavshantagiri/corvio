@@ -51,8 +51,8 @@ impl Default for Settings {
         Self {
             theme: "Black".into(),
             custom: String::new(),
-            font: "Bahnschrift".into(),
-            lyric_font: "Bahnschrift".into(),
+            font: crate::fonts::BY_THEME.into(),
+            lyric_font: crate::fonts::BY_THEME.into(),
             text_size: 13.0,
             lyric_size: 34.0,
             list_size: 15.0,

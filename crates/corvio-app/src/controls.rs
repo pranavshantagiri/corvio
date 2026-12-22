@@ -87,14 +87,20 @@ impl Widget for Key {
             None => egui::WidgetInfo::labeled(kind, ui.is_enabled(), &self.text),
         });
         if ui.is_rect_visible(rect) {
-            let down = lit || r.is_pointer_button_down_on();
+            // In simple themes colour shows what is on, and rows stay level.
+            let down = lit && !t.simple || r.is_pointer_button_down_on();
             let face = if r.hovered() && !down {
                 shade(face, 0.07)
             } else {
                 face
             };
-            raised(ui, rect, face, down);
-            if let Some(on) = self.on {
+            let (face, ink) = match (t.simple, lit, self.fill) {
+                // Plain to see: a switch that is on has another colour.
+                (true, true, None) => (t.lit, on(t.lit)),
+                _ => (face, ink),
+            };
+            let sunk = raised(ui, rect, face, down);
+            if let Some(on) = self.on.filter(|_| !t.simple) {
                 // A lamp along the bottom edge.
                 let x = rect.left() + 5.0..=rect.right() - 5.0;
                 let c = if on { t.lit } else { shade(face, -0.35) };
@@ -102,8 +108,8 @@ impl Widget for Key {
                     .hline(x, rect.bottom() - 3.0, Stroke::new(2.0, c));
             }
             // The label moves with the face.
-            let c = rect.center() + Vec2::new(0.0, if down { 1.0 } else { 0.0 });
-            let c = if self.on.is_some() {
+            let c = rect.center() + Vec2::new(0.0, sunk);
+            let c = if self.on.is_some() && !t.simple {
                 c - Vec2::new(0.0, 1.0)
             } else {
                 c
@@ -111,7 +117,7 @@ impl Widget for Key {
             match (galley, self.icon) {
                 (Some(g), _) => {
                     let at = c - g.size() * 0.5;
-                    ui.painter().galley(at, g, ink);
+                    ui.painter().galley_with_override_text_color(at, g, ink);
                 }
                 (None, Some(i)) => symbol(ui, i, c, (size.y * 0.42).round(), ink),
                 _ => {}
@@ -129,15 +135,30 @@ impl Widget for Key {
     }
 }
 
-fn raised(ui: &Ui, rect: Rect, face: Color32, down: bool) {
+/// Paints the body of a button. Returns how far its label moves down.
+fn raised(ui: &Ui, rect: Rect, face: Color32, down: bool) -> f32 {
     let t = th();
     let p = ui.painter();
+    if t.simple {
+        // A thick coloured lip below, which the face is pressed into.
+        let lip = if t.bevel { 4.0 } else { 0.0 };
+        let sunk = if down { lip - 1.0 } else { 0.0 };
+        let round = (t.corner as f32).min(rect.height() * 0.42);
+        if t.bevel {
+            let base = Rect::from_min_max(rect.min + Vec2::new(0.0, sunk), rect.max);
+            p.rect_filled(base, round, shade(face, -0.42));
+        }
+        let top = Rect::from_min_max(rect.min, rect.max - Vec2::new(0.0, lip));
+        p.rect_filled(top.translate(Vec2::new(0.0, sunk)), round, face);
+        return sunk - lip * 0.5;
+    }
     p.rect_filled(rect, t.corner, t.edge);
     let inner = rect.shrink(1.0);
     let face = if down { shade(face, -0.28) } else { face };
     p.rect_filled(inner, t.corner.saturating_sub(1), face);
+    let sunk = if down { 1.0 } else { 0.0 };
     if !t.bevel {
-        return;
+        return sunk;
     }
     let inset = t.corner as f32 * 0.5;
     let x = inner.left() + inset..=inner.right() - inset;
@@ -156,6 +177,7 @@ fn raised(ui: &Ui, rect: Rect, face: Color32, down: bool) {
     }
     let rim = if down { -0.45 } else { 0.24 };
     p.hline(x, inner.top() + 0.5, Stroke::new(1.0, shade(face, rim)));
+    sunk
 }
 
 fn symbol(ui: &Ui, icon: Icon, c: Pos2, size: f32, ink: Color32) {
@@ -249,37 +271,48 @@ pub fn section<R>(
     body: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let t = th();
+    let edge = if t.simple { 0.0 } else { 1.0 };
     egui::Frame::new()
         .fill(t.panel)
-        .stroke(Stroke::new(1.0, t.edge))
+        .stroke(Stroke::new(edge, t.edge))
         .corner_radius(t.corner)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let size = Vec2::new(ui.available_width(), 24.0);
+            let size = Vec2::new(ui.available_width(), if t.simple { 34.0 } else { 24.0 });
             let (bar, _) = ui.allocate_exact_size(size, Sense::hover());
             let p = ui.painter();
-            if t.bevel {
+            if t.bevel && !t.simple {
                 let x = bar.left() + 2.0..=bar.right() - 2.0;
                 p.hline(x, bar.top() + 0.5, Stroke::new(1.0, shade(t.panel, 0.1)));
             }
-            p.hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, t.edge));
+            p.hline(bar.x_range(), bar.bottom(), Stroke::new(edge, t.edge));
+            let (inset, size) = if t.simple { (14.0, 16.0) } else { (8.0, 12.0) };
             p.text(
-                bar.left_center() + Vec2::new(8.0, 0.0),
+                bar.left_center() + Vec2::new(inset, 0.0),
                 Align2::LEFT_CENTER,
                 title,
-                FontId::proportional(12.0),
+                FontId::proportional(size),
                 t.weak,
             );
             let mut r = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(bar.shrink2(Vec2::new(4.0, 2.0)))
+                    .max_rect(bar.shrink2(Vec2::new(inset - 4.0, 2.0)))
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
             );
             r.spacing_mut().interact_size.y = 18.0;
             right(&mut r);
             ui.reset_style();
             egui::Frame::new()
-                .inner_margin(8.0)
+                .inner_margin(if t.simple {
+                    egui::Margin {
+                        left: 14,
+                        right: 14,
+                        top: 2,
+                        bottom: 14,
+                    }
+                } else {
+                    egui::Margin::same(8)
+                })
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     body(ui)

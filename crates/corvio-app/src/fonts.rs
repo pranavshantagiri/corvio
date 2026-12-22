@@ -17,9 +17,12 @@ const CHOICES: &[(&str, &str)] = &[
     ("Consolas", "consola.ttf"),
     ("Cascadia Mono", "CascadiaMono.ttf"),
     ("Candara Bold", "Candarab.ttf"),
+    ("Trebuchet Bold", "trebucbd.ttf"),
     ("Georgia", "georgia.ttf"),
 ];
 pub const PLAIN: &str = "Built in";
+/// Whatever suits the theme.
+pub const BY_THEME: &str = "Theme font";
 
 /// Lyrics come in every script, so add the system's fonts as fallbacks:
 /// anything the chosen font lacks (Japanese, Chinese, Korean, Hindi, Arabic,
@@ -49,7 +52,7 @@ const FALLBACK: &[&str] = &[
 pub fn available() -> Vec<&'static str> {
     let here = |f: &str| Path::new(&format!("{DIR}{f}")).exists();
     let found = CHOICES.iter().filter(|c| here(c.1)).map(|c| c.0);
-    found.chain([PLAIN]).collect()
+    [BY_THEME].into_iter().chain(found).chain([PLAIN]).collect()
 }
 
 /// How far to move a font down, as a part of its size, so that capitals sit
