@@ -1,0 +1,33 @@
+# Corvio log
+
+What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](../PLAN.md).
+
+## 23 December 2026
+
+### Started this log
+- **Why:** the owner wants every step and its reason on record. Commits now hold one change each, with the reason in the message.
+- Entries before today were written afterwards, from notes and the old commits.
+
+## 22 December 2026
+
+### Researched the redesign and planned eight phases
+- **Why:** after using the alpha, the owner loved that it works but rejected its look, its wording and the crow being everywhere, and found the words out of time with the singing.
+- **Decided:** black, structured look by default; labels only; Crovious on the start screen only; Player, Learn and Band as separate windows; Timing and Tune as separate exercises; refactor last.
+- **Found:** the screen clock runs early because output delay is ignored. See [DESIGN.md](DESIGN.md).
+
+### Published 0.1.0 alpha 1
+- **What:** public repository and a pre-release for Windows.
+- **Why:** the owner asked for it before any redesign.
+- **How:** published as one clean commit, so older drafts stay private. MIT licence. The program needs no installer and no extra files.
+- **Checked:** 67 tests passed, and the zip was unpacked and used to record, score and save a take with a simulated microphone. Real sound was not tested by the developer's tools.
+
+### Rebuilt the singing screen
+- **Why:** the owner could play a song but couldn't find recording, pitch or karaoke.
+- **What:** Listen, Sing along and Learn by line on one screen; live pitch over the tune; a score per line; takes to hear and save; a demo song with a voice.
+- **Went wrong:** the tune finder first followed the bass line, so a perfect singer scored 47 to 64. It now keeps only notes in the singer's range, and the same take scores 83 to 99.
+- **Went wrong:** redrawing too often used far too much processor time. Frame rate now depends on what is moving.
+
+### Earlier
+- Named the app Corvio (it was Echoline) and chose a crow mascot.
+- Built the music library and search.
+- Built the first version: playback, slow-down without pitch change, voice removal, synced lyrics, line practice and review.

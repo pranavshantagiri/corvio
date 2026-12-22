@@ -10,6 +10,8 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 - No emojis, no generic AI-looking design. The UI has labels only: no slogans, descriptions or encouragement. Default theme is black. The crow is called Crovious and appears only on the start screen.
 - Never capture or download protected streams (Spotify, YouTube).
 - Never change the user's music files.
+- Log every step in `docs/LOG.md`: what, why, result, and anything that failed or was not tested. Same commit as the change. No personal details; the repository is public.
+- One change per commit. Title says what changed for the user or the code; body says why, and how it was checked.
 
 ## Map
 - `crates/corvio-core`: no UI. `audio/` engine, decode, mic; `dsp/`; `lyrics/`; `practice/` session (state machine), coach (ticks, notes, rhythm), score, take (sing-along: melody, live pitch, line scores, mix); `library.rs` scan and search; `store.rs` SQLite.
