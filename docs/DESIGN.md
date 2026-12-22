@@ -7,7 +7,7 @@ Written 22 December 2026 after the first alpha was used on real songs. Tasks are
 | Reported | Cause found | Direction |
 |---|---|---|
 | Feels soft; the black look was better | Blue-grey fills, big rounded shapes, wide empty space | Black theme by default; the current look stays as a theme called Dusk |
-| Buttons look wonky | The interface font sits above the middle of its box, so every label rides a few pixels high. Heights also vary: 30, 36, 38, 40, 44 | Centre labels by the height of their capitals; one set of sizes |
+| Buttons look wonky | The interface font sits 0.16 of its size above the middle of its line (3 px at the old tab size). The menu bar also cut the padding to 2 px and mixed two text sizes. Both fixed. Heights also vary: 30, 36, 38, 40, 44 | Centre labels by the height of their capitals; one set of sizes |
 | Song name and lyrics look cheap | Plain text on a flat panel, no picture | A song header built on the cover art |
 | Text sounds like AI | Every control had a sentence explaining it | Labels only. No slogans or descriptions inside the app |
 | The crow is everywhere | It was placed on every singing screen | Start screen only |
@@ -37,6 +37,29 @@ Written 22 December 2026 after the first alpha was used on real songs. Tasks are
 
 **Words in the app.** Name the thing or the action. No descriptions under buttons, no encouragement, no jokes. Full sentences only for errors, and there they say what to do.
 
+### Logo
+
+A black tile with a record in its lower left corner and a cream label, redrawn from the owner's reference sheet by `tools/make_icon.py`. The sheet's palette joins the theme: black `#0B0B0C`, cream `#ECE3DC`, grey `#9A9A9E`, lavender `#9A8FC4`. Controls that are on light up **cream**, so amber and teal keep one meaning each: the song and the singer. Crovious's eye is the same record.
+
+### References
+
+The owner's own players, from screenshots. Ideas are taken; code, images and skins are not.
+
+| From | Take | Where |
+|---|---|---|
+| foobar2000 | Cover filling the top left, with Lyrics, Details, Equaliser tabs under it | Player, now playing |
+| foobar2000 | Artist and genre columns that narrow the track list | Player, library |
+| foobar2000 | Wall of covers with name and total time | Player, library |
+| foobar2000 | Track list grouped by album: cover, title, year, genre and total, then tracks with format and bitrate | Player, list |
+| foobar2000 | The album's cover, very faint, behind its list; accent taken from the cover | Song header, list |
+| foobar2000 | Waveform along the bottom as the seek bar; small live spectrum in the toolbar | Every window |
+| foobar2000 | Almost no empty space; thin splitters between panels | Everywhere |
+| WACUP | Small separate windows, each with its own title bar and roll-up button | Phase 4 |
+| WACUP | A sunken display with time, title, bitrate and spectrum together | Player, main window |
+| WACUP | Raised round playback buttons that sink when pressed | Buttons |
+| WACUP | Buttons with a small lamp showing which windows are open | Player, main window |
+| WACUP | A large clock window | Learn: a large count-in and line timer |
+
 ## 3. Crovious
 
 The crow is called **Crovious**. He appears on the start screen only: face at the top right, with a text box beside him, in the manner of Clippy.
@@ -44,7 +67,7 @@ The crow is called **Crovious**. He appears on the start screen only: face at th
 - First start: `I'm Crovious. Open a song or drop one here.` and a close button.
 - Closing the box closes it for good. Clicking his face opens it again.
 - He never interrupts, never pops up while music plays and is not on any other screen.
-- Only his head is needed now, so the first artwork is: head, upper beak, lower beak, record eye, eyelid. See [CROW_PARTS.md](CROW_PARTS.md).
+- He is a paper puppet: every moving part is a separate picture. His face (Set A) comes first, then his body (Set B). See [CROW_PARTS.md](CROW_PARTS.md).
 
 ## 4. Separate windows
 
@@ -80,7 +103,7 @@ LEARN                                   PLAYLIST          LYRICS
 
 **So: prototype two snapping windows and measure them before moving any screen across.** If it is too heavy, the fallback is one window whose panels can be dragged, docked and rolled up.
 
-**The Player's layout** follows the foobar2000 theme *eole*: a dark window with library tree, a wall of covers, track list, a large cover, lyrics and a slim control bar. It is a reference for arrangement; none of its code or images will be copied.
+**The Player's layout** follows the references in section 2.
 
 ## 5. Matching words to the singing
 
@@ -88,15 +111,20 @@ LEARN                                   PLAYLIST          LYRICS
 
 **Fault 1: the clock runs early.** The position on screen is that of the next piece of audio to be prepared, up to 23 ms ahead, and the delay before the sound leaves the speakers is never subtracted. That delay is larger on Bluetooth. The sound library already [reports when each piece will be heard](https://docs.rs/cpal/0.15.2/cpal/struct.OutputStreamTimestamp.html); Corvio ignores it.
 
-**Fault 2: word times are guessed badly.** Most lyrics only time whole lines. Hiding the demo's real word times and comparing the guesses (`word_check`):
+**Fault 2: word times are guessed badly.** Most lyrics only time whole lines. `word_check` hides the real word times of 79 [JamendoLyrics](https://github.com/f90/jamendolyrics) songs and compares Corvio's guesses with them. The first word of each line is given by the lyrics, so it isn't counted.
 
-| | Now | Target |
+| Guessed words | Now | Target |
 |---|---|---|
-| Typical error | 0.35 s | 0.10 s |
-| Words within 0.3 s | 47% | 85% |
-| Worst error | 1.9 s | 0.6 s |
+| Typical error (18,197 words) | 0.23 s | 0.10 s |
+| Average error | 0.66 s | 0.30 s |
+| Within 0.3 s | 58% | 85% |
+| 9 in 10 are under | 1.29 s | 0.50 s |
+| Typical error of words held 1 s or longer | 0.61 s | 0.20 s |
 
-Every large error is late. The likely reason is that the finder treats instruments playing after the last word as singing, and spreads the words over that longer time. That is one 17-word song, so it shows the fault but is too small to prove a fix.
+- Errors lean late: 52% of words are more than 0.1 s late. The likely reason is that instruments playing after the last word count as singing, which spreads the words over too long a time.
+- Held words are the weakest: 75% are late. They are 8% of all sung words, so they matter in most songs.
+- The four languages score alike (0.21 to 0.26 s).
+- The demo song scores far worse (1.25 s) because its lines are short and followed by long gaps. It is 13 words, so don't tune to it.
 
 For scale, published neural systems reach a [typical error of 0.04 s and an average of 0.22 s](https://staff.aist.go.jp/m.goto/PAPER/DAFX2025cheng.pdf) on real songs. No comparable result was found for methods without AI, so the target above is ours to prove.
 
@@ -121,7 +149,9 @@ A word now has a start only; it "ends" when the next begins. It needs three time
 
 ### Testing it properly
 
-[JamendoLyrics](https://github.com/f90/jamendolyrics) has 80 songs in four languages with every word timed by hand. The code is MIT; each song has its own Creative Commons licence. Use it for measurement only and never ship the songs.
+`python tools/get_jamendo.py` fetches the songs (410 MB) into `bench/`, which git ignores. `word_check bench/jamendo` takes 15 seconds. The timings are MIT and each song has its own Creative Commons licence, so they are for measuring only and never ship.
+
+Tune on the French, German and Spanish songs and judge on the English ones, so the result isn't fitted to its own test.
 
 ### An optional add-on, later
 

@@ -19,6 +19,11 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 - **Why:** the old list had whole wings and legs, which can only be swapped, not bent. Whole-picture poses were dropped because they can't be animated.
 - **Also:** his colours changed from slate blue to charcoal with a cream record eye, to match the black theme and the logo.
 
+### Took the owner's players as references
+- **What:** a table in [DESIGN.md](DESIGN.md) of what to take from foobar2000 and WACUP, and where it goes.
+- **Why:** both are already loved and used daily, so they settle layout questions better than guesses do.
+- Lit controls are now planned in cream instead of amber, so amber only ever means the song.
+
 ### Fixed the top bar and label centring
 - **What:** menus and screens share one text size, one gap and one line, with menus first and a divider between. Labels are centred in every button.
 - **Why:** the owner reported uneven spacing twice. Causes: the toolkit cuts menu bars to 2 px of padding, the row mixed 17 and 15 px text, and the font's letters sit 0.16 of its size above the middle of the line.

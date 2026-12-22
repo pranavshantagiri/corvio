@@ -1,6 +1,6 @@
 # Corvio plan
 
-Phases run one after another. A phase is finished when its check passes. Design and evidence: [docs/DESIGN.md](docs/DESIGN.md). Older research: [ROADMAP.md](ROADMAP.md) (R4 = section 4).
+Phases run one after another. A phase is finished when its check passes. Design and evidence: [docs/DESIGN.md](docs/DESIGN.md). What was done and why: [docs/LOG.md](docs/LOG.md). Older research: [ROADMAP.md](ROADMAP.md) (R4 = section 4).
 
 ## Phase 0: Alpha
 - [x] Rename, library, coach, karaoke with live pitch, takes, demo song
@@ -14,14 +14,17 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [ ] Panels with title bar, edge and sunken body
 - [ ] One type scale and spacing scale on every screen
 ### 1.2 Buttons
-- [ ] Centre labels by capital height
+- [x] Centre labels by capital height
+- [x] Top bar: one size, one gap, menus first, then screens
 - [ ] Two heights, bevel, pressed state, lit state for switches
 - [ ] Drawn symbols for playback
 ### 1.3 Words and crow
 - [ ] Remove descriptions, slogans and encouragement everywhere
 - [ ] Rename the crow Crovious; remove him from all screens but the start
 - [ ] Start screen: his face top right with a text box that stays closed once closed
-- [ ] App icon and head artwork ([docs/CROW_PARTS.md](docs/CROW_PARTS.md))
+- [x] Record logo as window, taskbar and file icon
+- [ ] Crovious's parts, face first ([docs/CROW_PARTS.md](docs/CROW_PARTS.md)); waiting for the images
+- [ ] Joints, poses and swaps for the parts
 ### 1.4 Song header
 - [ ] Read cover art from tags and folder, in the background, with a cache
 - [ ] Header with cover, blurred backdrop, title, artist, album
@@ -36,7 +39,7 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [ ] One delay setting for Bluetooth, set by tapping along to a click
 ### 2.2 Measuring
 - [x] `word_check`: compare guesses with known word times
-- [ ] Benchmark on JamendoLyrics (needs a download; ask first)
+- [x] Benchmark on 79 JamendoLyrics songs: typical error 0.23 s, held words 0.61 s
 ### 2.3 Word finder
 - [ ] True end of the voice in each line
 - [ ] Candidate starts: consonants, voice returning, pitch and vowel changes
