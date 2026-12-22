@@ -1263,23 +1263,10 @@ impl App {
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.add_space(6.0);
             egui::menu::bar(ui, |ui| {
-                for (tab, label) in [
-                    (Tab::Library, "Library"),
-                    (Tab::Practice, "Sing"),
-                    (Tab::Words, "Words"),
-                    (Tab::Recordings, "Recordings"),
-                    (Tab::Review, "Review"),
-                ] {
-                    let text = RichText::new(label).size(17.0);
-                    if ui.selectable_label(self.tab == tab, text).clicked() && self.tab != tab {
-                        self.tab = tab;
-                        self.stop_singing();
-                        if matches!(tab, Tab::Review | Tab::Library) {
-                            self.refresh_review();
-                        }
-                    }
-                }
-                ui.add_space(24.0);
+                // egui squeezes menu bars to 2 px of padding. One size and one
+                // gap for menus and tabs, so the row reads as a row.
+                ui.spacing_mut().button_padding = Vec2::new(12.0, 6.0);
+                ui.spacing_mut().item_spacing.x = 2.0;
                 ui.menu_button("File", |ui| {
                     if ui.button("Open song...").clicked() {
                         ui.close_menu();
@@ -1417,6 +1404,22 @@ impl App {
                         }
                     }
                 });
+                ui.add(egui::Separator::default().spacing(17.0));
+                for (tab, label) in [
+                    (Tab::Library, "Library"),
+                    (Tab::Practice, "Sing"),
+                    (Tab::Words, "Words"),
+                    (Tab::Recordings, "Recordings"),
+                    (Tab::Review, "Review"),
+                ] {
+                    if ui.selectable_label(self.tab == tab, label).clicked() && self.tab != tab {
+                        self.tab = tab;
+                        self.stop_singing();
+                        if matches!(tab, Tab::Review | Tab::Library) {
+                            self.refresh_review();
+                        }
+                    }
+                }
                 if self.loading.is_some()
                     || self.lyrics_rx.is_some()
                     || self.search_rx.is_some()

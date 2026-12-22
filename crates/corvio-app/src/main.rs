@@ -8,6 +8,16 @@ mod widgets;
 
 use std::sync::Arc;
 
+/// A font whose capitals sit in the middle of its line. Windows fonts leave
+/// their spare space below the letters, so labels ride high in buttons.
+/// `down` is the correction, as a part of the font size.
+fn centred(bytes: Vec<u8>, down: f32) -> Arc<egui::FontData> {
+    Arc::new(egui::FontData::from_owned(bytes).tweak(egui::FontTweak {
+        y_offset_factor: down,
+        ..Default::default()
+    }))
+}
+
 /// egui's built-in font covers Latin, Greek and Cyrillic only. Lyrics come in
 /// every script, so add the operating system's fonts as fallbacks: anything
 /// the default font lacks (Japanese, Chinese, Korean, Hindi, Arabic, Thai,
@@ -49,7 +59,7 @@ fn install_fallback_fonts(ctx: &egui::Context) {
     // Both come with Windows; elsewhere egui's own font is used.
     let mut lyrics = fonts.families[&egui::FontFamily::Proportional].clone();
     if let Ok(b) = std::fs::read("C:/Windows/Fonts/Candarab.ttf") {
-        let data = Arc::new(egui::FontData::from_owned(b));
+        let data = centred(b, 0.205);
         fonts.font_data.insert("lyrics".into(), data);
         lyrics.insert(0, "lyrics".into());
     }
@@ -57,7 +67,7 @@ fn install_fallback_fonts(ctx: &egui::Context) {
         .families
         .insert(egui::FontFamily::Name("lyrics".into()), lyrics);
     if let Ok(b) = std::fs::read("C:/Windows/Fonts/bahnschrift.ttf") {
-        let data = Arc::new(egui::FontData::from_owned(b));
+        let data = centred(b, 0.161);
         fonts.font_data.insert("interface".into(), data);
         let f = fonts
             .families

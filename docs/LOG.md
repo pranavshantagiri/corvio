@@ -8,6 +8,11 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 - **Why:** the owner wants every step and its reason on record. Commits now hold one change each, with the reason in the message.
 - Entries before today were written afterwards, from notes and the old commits.
 
+### Fixed the top bar and label centring
+- **What:** menus and screens share one text size, one gap and one line, with menus first and a divider between. Labels are centred in every button.
+- **Why:** the owner reported uneven spacing twice. Causes: the toolkit cuts menu bars to 2 px of padding, the row mixed 17 and 15 px text, and the font's letters sit 0.16 of its size above the middle of the line.
+- **Checked:** screenshots of the running app.
+
 ## 22 December 2026
 
 ### Researched the redesign and planned eight phases
