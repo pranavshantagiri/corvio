@@ -46,13 +46,15 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] `word_check`: compare guesses with known word times
 - [x] Benchmark on 79 JamendoLyrics songs: typical error 0.23 s, held words 0.61 s
 ### 2.3 Word finder
-- [ ] True end of the voice in each line
-- [ ] Candidate starts: consonants, voice returning, pitch and vowel changes
-- [ ] Place all words of a line together
-- [ ] Agreement between repeated lines
+- [x] Learn how each letter sounds from the song itself; place all words of a line together
+- [x] Spelling rules for English, French, German, Spanish; letters alone for the rest
+- [x] Cope with inexact line times
+- [x] Repeated words learn a sound of their own
+- [ ] Dense band recordings, where the finder still settles on wrong answers
 - [ ] Confidence per word
 ### 2.4 Held words
-- [ ] Store start, vowel and release for each word
+- [x] Find when the voice lets go of a word
+- [ ] Letting go within 0.10 s (now 0.23 s)
 - [x] Highlight sweeps for as long as the word is held
 - [ ] Long and multi-note words drawn as connected bars; gaps shown
 ### 2.5 Corrections
@@ -123,5 +125,5 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [ ] Every button, menu and shortcut used once; keyboard and screen reader pass
 - [ ] Every window at 100%, 150% and 200% scaling and at its smallest size
 - [ ] Replace the demo's computer voice with a real singer's
-- [ ] Signed installer; trademark search; website with a support link
+- [ ] Signed installer; trademark search; website with a support link and the open problems from [CONTRIBUTING.md](CONTRIBUTING.md)
 - [ ] Version 1.0

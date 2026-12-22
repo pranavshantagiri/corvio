@@ -4,6 +4,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### New word finder
+- **What:** words are placed by learning what this singer's letters sound like from the song itself. See [DESIGN.md](DESIGN.md), section 5.
+- **Why:** the owner saw words out of step and held words missed. The old guess shared a line out by syllables.
+- **Result on 79 songs:** typical error 0.23 to 0.07 s, average 0.66 to 0.27 s, held words 0.61 to 0.10 s, letting go 0.56 to 0.23 s. Within 0.3 s: 58% to 78%. The targets of 85% within 0.3 s, and 9 in 10 under 0.5 s (now 0.62 s), are not met.
+- **English** was left out of all tuning: 0.26 to 0.13 s. It is still the weakest, because more of its songs are dense band recordings. English results were looked at along the way, and one threshold for spotting exact lyrics was set after seeing them.
+- **Real lyrics are inexact**, so it was also measured with each line moved by up to 0.4 s: 0.09 s.
+- **Went wrong:** letting words learn their own sound from the first round made things worse; it now happens last. The benchmark once counted its own cache files as songs; those figures were thrown away. A line ending before it starts crashed the finder; a test found it.
+- **In the app:** the old guess shows for a second or two, then the found times replace it. Songs are also analysed in parallel while loading. The time this saves was not measured.
+- **Not tested:** by ear, with real headphones, or on the owner's own songs.
+
 ### Crovious got his real body and something to say
 - **What:** the owner's drawing replaces the one made in code. He grips the edge of the first panel, with his box at his beak. Clicking him gives another of 30 lines; he has a few for after midnight and complains when poked.
 - **Why:** the owner sent the finished parts and asked for cuter dialogue. He is the one exception to labels only.

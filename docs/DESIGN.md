@@ -113,13 +113,18 @@ LEARN                                   PLAYLIST          LYRICS
 
 **Fault 2: word times are guessed badly.** Most lyrics only time whole lines. `word_check` hides the real word times of 79 [JamendoLyrics](https://github.com/f90/jamendolyrics) songs and compares Corvio's guesses with them. The first word of each line is given by the lyrics, so it isn't counted.
 
-| Guessed words | Now | Target |
-|---|---|---|
-| Typical error (18,197 words) | 0.23 s | 0.10 s |
-| Average error | 0.66 s | 0.30 s |
-| Within 0.3 s | 58% | 85% |
-| 9 in 10 are under | 1.29 s | 0.50 s |
-| Typical error of words held 1 s or longer | 0.61 s | 0.20 s |
+| Guessed words | First alpha | Now | Target |
+|---|---|---|---|
+| Typical error (18,197 words) | 0.23 s | **0.07 s** | 0.10 s |
+| Average error | 0.66 s | **0.27 s** | 0.30 s |
+| Within 0.3 s | 58% | 78% | 85% |
+| 9 in 10 are under | 1.29 s | 0.62 s | 0.50 s |
+| Typical error of words held 1 s or longer | 0.61 s | **0.10 s** | 0.20 s |
+| Typical error of letting those go | 0.56 s | 0.23 s | 0.10 s |
+| English only, never used for tuning | 0.26 s | 0.13 s | 0.10 s |
+| Lines off by up to 0.4 s | | 0.09 s | 0.10 s |
+
+Bold means the target is met. The notes below explain the first alpha's errors.
 
 - Errors lean late: 52% of words are more than 0.1 s late. The likely reason is that instruments playing after the last word count as singing, which spreads the words over too long a time.
 - Held words are the weakest: 75% are late. They are 8% of all sung words, so they matter in most songs.
@@ -128,7 +133,24 @@ LEARN                                   PLAYLIST          LYRICS
 
 For scale, published neural systems reach a [typical error of 0.04 s and an average of 0.22 s](https://staff.aist.go.jp/m.goto/PAPER/DAFX2025cheng.pdf) on real songs. No comparable result was found for methods without AI, so the target above is ours to prove.
 
-### The new word finder (no AI)
+### The word finder (built, no AI)
+
+Every song teaches the finder its own singer. Nothing is trained beforehand or downloaded.
+
+1. **Listen.** 100 times a second, note the colour and loudness of what is in the middle of the stereo picture. A pitch that is also at the sides is mostly an instrument and is taken away.
+2. **Spell.** Turn each word into rough sounds by its spelling.
+3. **Guess, then learn.** Spread the words over each line by syllables. Average what the recording sounds like under each sound, over the whole song.
+4. **Place again.** Find the likeliest way through each whole line, given those averages, with pauses allowed between words. Repeat steps 3 and 4 twelve times.
+5. **Try several starts.** A bad first guess can settle into a wrong answer, so three singing speeds are tried and the one that explains the recording best is kept.
+6. **Follow held words** until their sound drops.
+
+This is a hidden Markov model fitted by Viterbi training, as speech research used before neural networks. It takes one or two seconds per song in the background. Code: `lyrics/words.rs`, `lyrics/sounds.rs`.
+
+What was tried and dropped: taking away steady sound (worse, it eats held notes), and letting every word learn its own sound from the start (worse, it learns its own mistakes).
+
+**Weak spots.** Loud, dense band recordings: about a quarter of the songs hold most of the error. Songs with few words, such as the demo, give it little to learn from.
+
+### The first plan for it
 
 1. **Find where the voice really stops.** Require a voice-like, centred, pitched sound, not just energy.
 2. **Collect candidate starts**: bursts of consonant noise at 2 to 8 kHz, the voice starting after a gap, jumps in pitch, and changes in vowel colour.

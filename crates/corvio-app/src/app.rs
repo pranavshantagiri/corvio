@@ -18,6 +18,7 @@ use corvio_core::library::{self, Index, ScanProgress, ScanStats};
 use corvio_core::lyrics::align;
 use corvio_core::lyrics::auto::{self, OnlineMatch, Query};
 use corvio_core::lyrics::lrc::{self, Lyrics};
+use corvio_core::lyrics::words::{self, Voice};
 use corvio_core::practice::coach::{self, Focus, WordTick};
 use corvio_core::practice::plan::PracticeOrder;
 use corvio_core::practice::score::AttemptScore;
@@ -57,6 +58,7 @@ struct LoadResult {
     karaoke_ok: bool,
     centre: f32,
     vocal_env: Vec<f32>,
+    voice: Voice,
     cover: Option<Cover>,
     format: String,
 }
@@ -82,6 +84,8 @@ struct Song {
     centre: f32,
     /// Vocal-presence envelope (100 Hz), for lyric timing and word ticks.
     vocal_env: Arc<Vec<f32>>,
+    /// What the word finder heard.
+    voice: Arc<Voice>,
     cover: Option<egui::TextureHandle>,
     backdrop: Option<egui::TextureHandle>,
     /// "FLAC  44.1 kHz  stereo  912 kbps"
@@ -289,13 +293,32 @@ fn old_db_paths() -> Vec<PathBuf> {
 
 fn load_song(path: PathBuf) -> Result<LoadResult> {
     let (buf, meta) = decode_file(&path)?;
-    let (karaoke_buf, karaoke_ok) = karaoke::make_karaoke(&buf);
+    // None of these needs another, so they run at the same time.
+    let (karaoke_buf, karaoke_ok, guide, fp, vocal_env, voice, cover) = std::thread::scope(|s| {
+        let backing = s.spawn(|| karaoke::make_karaoke(&buf));
+        let guide = s.spawn(|| karaoke::vocal_guide(&buf));
+        let fp = s.spawn(|| fingerprint::fingerprint(&buf));
+        let env = s.spawn(|| align::vocal_envelope(&buf));
+        let voice = s.spawn(|| words::listen(&buf));
+        let cover = s.spawn(|| {
+            let bytes = corvio_core::audio::cover::find(&path)?;
+            read_cover(&bytes)
+        });
+        let failed = |_| anyhow::anyhow!("The song could not be analysed");
+        let (karaoke_buf, ok) = backing.join().map_err(failed)?;
+        anyhow::Ok((
+            karaoke_buf,
+            ok,
+            guide.join().map_err(failed)?,
+            fp.join().map_err(failed)?,
+            env.join().map_err(failed)?,
+            voice.join().map_err(failed)?,
+            // A bad picture is no reason to refuse the song.
+            cover.join().unwrap_or_default(),
+        ))
+    })?;
     let centre = karaoke::centre_ratio(&buf);
-    let guide = karaoke::vocal_guide(&buf);
-    let fp = fingerprint::fingerprint(&buf);
     let peaks = buf.peaks(4000);
-    let vocal_env = align::vocal_envelope(&buf);
-    let cover = corvio_core::audio::cover::find(&path).and_then(|b| read_cover(&b));
     let format = describe(&path, &buf);
     let track = Arc::new(Track {
         original: buf,
@@ -311,6 +334,7 @@ fn load_song(path: PathBuf) -> Result<LoadResult> {
         karaoke_ok,
         centre,
         vocal_env,
+        voice,
         cover,
         format,
     })
@@ -603,6 +627,7 @@ impl App {
             karaoke_ok: r.karaoke_ok,
             centre: r.centre,
             vocal_env: Arc::new(r.vocal_env),
+            voice: Arc::new(r.voice),
             cover: art,
             backdrop: back,
             format: r.format,
@@ -2417,13 +2442,9 @@ impl App {
             return;
         }
         let (tx, rx) = channel();
-        let lines = self.lyrics.lines[a..=b].to_vec();
-        let (guide, env, sr) = (song.guide.clone(), song.vocal_env.clone(), song.sample_rate);
+        let mut words = self.map.unit(a, b);
+        let (guide, sr) = (song.guide.clone(), song.sample_rate);
         std::thread::spawn(move || {
-            let mut words: Vec<WordTick> = lines
-                .iter()
-                .flat_map(|l| coach::word_ticks(l, &env))
-                .collect();
             coach::add_notes(&mut words, &guide, sr);
             let _ = tx.send(words);
         });

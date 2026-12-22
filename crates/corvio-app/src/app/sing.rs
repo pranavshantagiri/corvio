@@ -20,6 +20,10 @@ pub(super) struct SongMap {
     pub(super) words: Vec<WordTick>,
     /// The lines `words` was made from.
     pub(super) made_from: Vec<lrc::LyricLine>,
+    /// How many of `words` each line has.
+    counts: Vec<usize>,
+    /// The word finder at work, and the lines it was given.
+    finder: Option<(Receiver<Vec<Vec<WordTick>>>, Vec<lrc::LyricLine>)>,
 }
 
 /// A recording in progress.
@@ -55,6 +59,18 @@ pub(super) const MIC_DELAY: f64 = 0.01;
 impl SongMap {
     pub(super) fn busy(&self) -> bool {
         self.notes_rx.is_some()
+    }
+
+    fn set_words(&mut self, lines: Vec<Vec<WordTick>>) {
+        self.counts = lines.iter().map(Vec::len).collect();
+        self.words = lines.into_iter().flatten().collect();
+    }
+
+    /// The words of lines `a` to `b`.
+    pub(super) fn unit(&self, a: usize, b: usize) -> Vec<WordTick> {
+        let sum = |n: usize| self.counts.iter().take(n).sum::<usize>();
+        let words = self.words.get(sum(a)..sum(b + 1));
+        words.unwrap_or_default().to_vec()
     }
 
     /// Words that start within these times.
@@ -104,14 +120,45 @@ impl App {
             self.map.notes_rx = None;
         }
         let Some(s) = &self.song else { return };
+        if let Some((rx, given)) = &self.map.finder {
+            match rx.try_recv() {
+                Ok(found) if *given == self.lyrics.lines => {
+                    self.map.set_words(found);
+                    self.map.finder = None;
+                    // Not in the middle of an exercise: it is being judged
+                    // by the marks on screen.
+                    if self.practice.is_none() {
+                        self.lane = LaneState::default();
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                // The lyrics changed meanwhile, or the finder died.
+                Ok(_) => {
+                    self.map.finder = None;
+                    self.map.made_from.clear();
+                }
+                Err(_) => self.map.finder = None,
+            }
+        }
         if self.map.made_from != self.lyrics.lines {
-            self.map.made_from = self.lyrics.lines.clone();
-            self.map.words = self
-                .lyrics
-                .lines
+            let lines = self.lyrics.lines.clone();
+            let quick = lines.iter().map(|l| coach::word_ticks(l, &s.vocal_env));
+            self.map.set_words(quick.collect());
+            // One at a time: while lines are being tapped in, they change
+            // faster than the finder works.
+            let guessed = lines
                 .iter()
-                .flat_map(|l| coach::word_ticks(l, &s.vocal_env))
-                .collect();
+                .any(|l| l.start.is_some() && l.words.is_empty());
+            if guessed && self.map.finder.is_none() {
+                let (tx, rx) = channel();
+                let (voice, given, ctx) = (s.voice.clone(), lines.clone(), self.ctx.clone());
+                std::thread::spawn(move || {
+                    let _ = tx.send(coach::find_words(&given, &voice));
+                    ctx.request_repaint();
+                });
+                self.map.finder = Some((rx, lines.clone()));
+            }
+            self.map.made_from = lines;
         }
     }
 

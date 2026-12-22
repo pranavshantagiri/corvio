@@ -10,6 +10,7 @@ use crate::dsp::vad::rms_db;
 use crate::dsp::yin::{yin, YinConfig};
 use crate::lyrics::align::RATE;
 use crate::lyrics::lrc::LyricLine;
+use crate::lyrics::words::{self, Voice};
 use crate::practice::score::AttemptScore;
 
 /// What the singer is asked to do in one step.
@@ -40,7 +41,7 @@ fn is_cjk(c: char) -> bool {
 
 /// Pieces of a line that get their own tick: words, or single characters in
 /// scripts written without spaces.
-fn pieces(text: &str) -> Vec<String> {
+pub fn pieces(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for w in text.split_whitespace() {
         if w.chars().any(is_cjk) {
@@ -110,6 +111,40 @@ pub fn word_ticks(line: &LyricLine, envelope: &[f32]) -> Vec<WordTick> {
         out[i - 1].end = out[i].start;
     }
     out
+}
+
+/// Time every word of a song, line by line, from the recording itself. Takes
+/// about a second, so run it in the background; `word_ticks` is the quick
+/// guess to show until then. Times that came with the lyrics are kept.
+pub fn find_words(lyrics: &[LyricLine], voice: &Voice) -> Vec<Vec<WordTick>> {
+    let lines: Vec<words::Line> = lyrics
+        .iter()
+        .map(|l| {
+            let timed = l.start.is_some() && l.end.is_some() && l.words.is_empty();
+            words::Line {
+                start: l.start.unwrap_or(0.0),
+                end: l.end.unwrap_or(0.0),
+                words: if timed { pieces(&l.text) } else { Vec::new() },
+            }
+        })
+        .collect();
+    let found = words::find(&lines, voice, &words::Tuning::default());
+    let each = lyrics.iter().zip(lines).zip(found);
+    each.map(|((l, line), found)| {
+        if line.words.is_empty() {
+            return word_ticks(l, &[]);
+        }
+        let own = line.words.into_iter().zip(found);
+        own.map(|(text, f)| WordTick {
+            start: f.start,
+            end: f.end.max(f.start + 0.05),
+            text,
+            estimated: true,
+            note: None,
+        })
+        .collect()
+    })
+    .collect()
 }
 
 fn estimate(words: &[String], start: f64, end: f64, env: &[f32]) -> Vec<f64> {
