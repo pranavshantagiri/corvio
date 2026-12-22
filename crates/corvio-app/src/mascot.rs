@@ -92,42 +92,50 @@ pub fn sit(ui: &Ui, space: Rect, picture: &TextureHandle) {
 const HELLO: &str = "I'm Crovious. Open a song or drop one here.";
 
 const LINES: &[&str] = &[
-    "Caw. That was a B flat.",
-    "I know one song. It's caw.",
-    "My left eye is a record. Don't scratch it.",
-    "I collect shiny things. And choruses.",
-    "Do you take requests? I request worms.",
-    "I'd sing with you, but the neighbours moved out.",
-    "Psst. Drop a song here. I'll catch it.",
-    "I'm not a raven. We've talked about this.",
-    "One caw for yes. Two caws for the chorus.",
-    "I was in a band once. We were a murder.",
-    "Headphones on. Feathers down.",
-    "I heard that song from three roofs away.",
-    "Is it karaoke or is it crow-ke?",
-    "I'd turn the page for you, but: wings.",
-    "Somebody left bread on the piano. It's gone now.",
-    "I only skip when I'm happy.",
-    "The vinyl is real. The monocle is a rumour.",
-    "If you hear cawing in the backing track, no you don't.",
-    "I've been practising my caw. Listen. Caw.",
-    "Any song is a duet if I'm near a window.",
-    "Don't tell the pigeons about this place.",
-    "I put the crow in microphone. Look closely. It's not there.",
+    "Caw is a complete sentence.",
+    "The pigeon got a record deal. It's a paper plate.",
+    "I stole a tambourine once. Worst getaway of my life.",
+    "Swans sing once and get a whole saying.",
+    "I was in a band. We were a murder.",
+    "The band split up. I wanted bread. They also wanted the bread.",
+    "Nightingales? Overproduced.",
+    "I hold grudges and long notes. The grudges last longer.",
+    "Owls know one word and people call it wise.",
+    "I auditioned for a choir. They had windows. Had.",
+    "My agent is a seagull. He takes ninety percent. Of the chips.",
+    "I do two impressions. Crow, and crow with a cold.",
+    "I'm not a raven. Ravens have a publicist.",
+    "My left eye is a record. Side B is mostly crying.",
+    "I buried a chorus in the garden. Can't find it now.",
+    "A scarecrow is just a tough crowd.",
+    "The metronome and I aren't speaking. It keeps bringing up time.",
+    "I followed a busker for a mile. Great voice. Better sandwich.",
+    "Cuckoos get a clock. I get a man made of straw.",
+    "That shiny thing you lost? Awful. Anyway.",
+    "I don't hum. I loom.",
+    "I was the original black album.",
+    "I have perfect pitch. The songs keep missing it.",
+    "The pigeon says he's a producer now. He coos over a beat.",
+    "They asked for my range. Two gardens and a car park.",
+    "I know every word of this one. Not the order.",
+    "I'd do backing vocals, but the front is right there.",
+    "Somebody left bread on the piano. I left a review.",
 ];
 
 const LATE: &[&str] = &[
-    "It's late. I sing quietly after midnight. Caw.",
-    "You're up. I'm up. The owls are smug about it.",
-    "Night shift. I brought snacks. They're beetles.",
+    "You're up. I'm up. The owl thinks this is his shift.",
+    "This hour is for crimes and ballads.",
+    "Can't sleep? I'll count worms for you. One. Gone.",
+    "Sing quietly. The pigeon next door files complaints.",
 ];
 
 const POKED: &[&str] = &[
-    "Hey. Mind the feathers.",
-    "That tickles.",
-    "I'm working. This is me working.",
-    "Poke me again and I'll sing.",
-    "Caw.",
+    "Mind the feathers.",
+    "I felt that. It's been written down.",
+    "There's a list. You're on it twice.",
+    "I know where you keep your snacks.",
+    "Fine. Caw. Happy?",
+    "The list is now a book.",
 ];
 
 /// His lines, in a different order every time the app starts.
@@ -160,8 +168,8 @@ impl Talk {
         match self.turn {
             0 if self.first => HELLO,
             0 if self.late => pick(LATE, 0),
-            // Every fourth poke he notices.
-            n if n % 4 == 3 => pick(POKED, n / 4),
+            // Every fourth poke he notices, and it builds up.
+            n if n % 4 == 3 => POKED[(n / 4) % POKED.len()],
             // 5 shares no factor with the number of lines, so all of them
             // come round before one repeats.
             n => pick(LINES, (n - (n + 1) / 4) * 5),

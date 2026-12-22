@@ -4,6 +4,10 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Crovious has better jokes
+- **What:** 38 new lines. He has grudges, a rival pigeon and a seagull for an agent, and gets crosser each time he is poked.
+- **Why:** the owner asked for better dialogue.
+
 ### Dusk rebuilt, and Crovious dressed for every theme
 - **What:** Dusk is now the simple, playful theme: an evening sky, chunky buttons, rounder letters, a colour for each mode, and rarely used controls put away under More, Options, and Singer, key, speed. Crovious takes his feathers, throat and beak from the theme. All of it can be set in a theme file or in Settings > Theme.
 - **Why:** the owner called the old theme poor, and wanted it kept as the simpler, more childish choice, with the mascot fitted to every theme.
