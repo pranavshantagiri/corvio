@@ -2,7 +2,9 @@
 
 The mascot is a crow whose eye is a vinyl record. Crows are good mimics, and this app is about hearing something and repeating it. In the app it is the practice coach.
 
-## In the app (built)
+## In the app
+
+His name is Crovious. He is a still face on the start screen, with a text box, and Settings > Start removes both. Moving him is put off until his parts are drawn; the table below is the plan for that, and was built once in the first alpha.
 
 It is drawn in code (`crates/corvio-app/src/mascot.rs`), not from images, so it can react to live audio and stays sharp at any size. View > Crow switches it between animated, still and hidden.
 

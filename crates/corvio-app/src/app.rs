@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use egui::{Align, Color32, Key, RichText, Vec2};
+use egui::{Align, Color32, RichText, Vec2};
 
 use corvio_core::audio::buffer::{SharedTrack, Track};
 use corvio_core::audio::decode::{decode_file, guess_from_filename, TrackMeta};
@@ -27,10 +27,14 @@ use corvio_core::store::{
     Annotation, Card, LineProgress, SongId, SongRow, Store, ANNOTATION_KINDS,
 };
 
-use crate::mascot::{Crow, Mood, Show};
+use crate::controls::{section, well, Controls, Icon, Key};
 use crate::practice::Practice;
-use crate::widgets::{self, fmt_time, ACCENT, SELECT};
+use crate::settings::Settings;
+use crate::theme::{self, th, Theme};
+use crate::widgets::{self, fmt_time};
 
+mod options;
+mod screen;
 mod sing;
 use sing::{Finished, Singing, SongMap, Way};
 
@@ -41,9 +45,6 @@ const AUDIO_EXTS: &[&str] = &[
     "alac", "mka", "opus", "webm", "wma", "wv", "ape", "ac3", "eac3", "dts", "dsf", "dff", "tta",
     "mpc", "amr", "mkv", "mov",
 ];
-
-/// Tries per step before the coach moves on.
-const MAX_ATTEMPTS: u32 = 4;
 
 /// Everything computed off the UI thread when a song is opened.
 struct LoadResult {
@@ -56,6 +57,14 @@ struct LoadResult {
     karaoke_ok: bool,
     centre: f32,
     vocal_env: Vec<f32>,
+    cover: Option<Cover>,
+    format: String,
+}
+
+/// The cover, and a small blurred copy to stretch behind the song name.
+struct Cover {
+    art: egui::ColorImage,
+    back: egui::ColorImage,
 }
 
 struct Song {
@@ -73,6 +82,10 @@ struct Song {
     centre: f32,
     /// Vocal-presence envelope (100 Hz), for lyric timing and word ticks.
     vocal_env: Arc<Vec<f32>>,
+    cover: Option<egui::TextureHandle>,
+    backdrop: Option<egui::TextureHandle>,
+    /// "FLAC  44.1 kHz  stereo  912 kbps"
+    format: String,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -82,6 +95,7 @@ enum Tab {
     Recordings,
     Review,
     Library,
+    Settings,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -143,9 +157,7 @@ pub struct App {
     /// Transpose in semitones.
     pitch: i32,
     vocal: VocalMode,
-    volume: f32,
     loop_line: bool,
-    follow: bool,
     tab: Tab,
 
     loading: Option<Receiver<Result<LoadResult, String>>>,
@@ -153,7 +165,6 @@ pub struct App {
     lyrics_rx: Option<(u64, Receiver<Result<Option<OnlineMatch>, String>>)>,
     lyrics_job: u64,
     lyrics_source: String,
-    auto_lyrics: bool,
     search_open: bool,
     search_title: String,
     search_artist: String,
@@ -181,7 +192,6 @@ pub struct App {
     practice_mode: EchoMode,
     practice_order: PracticeOrder,
     ladder: LadderPreset,
-    pass_score: f32,
     last_results: Vec<UnitResult>,
 
     due_lines: Vec<DueLineView>,
@@ -213,17 +223,22 @@ pub struct App {
     only_me: bool,
     /// "Check my pitch" is on.
     checking: Option<LivePitch>,
-    /// The singer's own correction for headphone and microphone delay.
-    my_delay: f64,
     /// Line last scrolled to in the list.
     listed_line: Option<usize>,
     last_score: Option<AttemptScore>,
 
-    crow: Crow,
-    /// Slow average of the output level, so the crow nods to changes in it.
-    level_avg: f32,
-    /// Attempts the crow has already reacted to.
-    seen_scores: u32,
+    set: Settings,
+    /// The settings as they are in the database.
+    saved: Settings,
+    settings_page: usize,
+    /// Themes the user has saved.
+    themes: Vec<(String, Theme)>,
+    theme_name: String,
+    fonts_in_use: Option<(String, String)>,
+    look_in_use: Option<(Theme, f32, bool)>,
+    /// Songs opened last, newest first, as positions in `library`.
+    recent: Vec<usize>,
+    ctx: egui::Context,
     lane: LaneState,
 
     status: String,
@@ -278,6 +293,8 @@ fn load_song(path: PathBuf) -> Result<LoadResult> {
     let fp = fingerprint::fingerprint(&buf);
     let peaks = buf.peaks(4000);
     let vocal_env = align::vocal_envelope(&buf);
+    let cover = corvio_core::audio::cover::find(&path).and_then(|b| read_cover(&b));
+    let format = describe(&path, &buf);
     let track = Arc::new(Track {
         original: buf,
         karaoke: karaoke_buf,
@@ -292,11 +309,53 @@ fn load_song(path: PathBuf) -> Result<LoadResult> {
         karaoke_ok,
         centre,
         vocal_env,
+        cover,
+        format,
     })
 }
 
+fn read_cover(bytes: &[u8]) -> Option<Cover> {
+    use image::imageops::{blur, FilterType};
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    // A broken or hostile file must not take all the memory.
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8000);
+    limits.max_image_height = Some(8000);
+    reader.limits(limits);
+    let pic = reader.decode().ok()?;
+    let to_egui = |p: &image::RgbImage| {
+        let size = [p.width() as usize, p.height() as usize];
+        egui::ColorImage::from_rgb(size, p.as_raw())
+    };
+    let art = pic.resize_to_fill(256, 256, FilterType::Triangle).to_rgb8();
+    let small = pic.resize_to_fill(96, 96, FilterType::Triangle).to_rgb8();
+    Some(Cover {
+        art: to_egui(&art),
+        back: to_egui(&blur(&small, 3.0)),
+    })
+}
+
+fn describe(path: &Path, buf: &corvio_core::audio::buffer::AudioBuffer) -> String {
+    let ext = path.extension().unwrap_or_default().to_string_lossy();
+    let secs = buf.duration_secs().max(0.1);
+    let size = path.metadata().map_or(0, |m| m.len());
+    let channels = match buf.num_channels() {
+        1 => "mono",
+        _ => "stereo",
+    };
+    format!(
+        "{}   {} kHz   {channels}   {:.0} kbps   {}",
+        ext.to_uppercase(),
+        buf.sample_rate as f64 / 1000.0,
+        size as f64 * 8.0 / secs / 1000.0,
+        widgets::fmt_clock(secs),
+    )
+}
+
 impl App {
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut status = String::new();
         let engine = if std::env::var_os("CORVIO_TEST_MIC").is_some() {
             Ok(Engine::silent())
@@ -336,15 +395,12 @@ impl App {
             speed: 1.0,
             pitch: 0,
             vocal: VocalMode::Original,
-            volume: 1.0,
             loop_line: false,
-            follow: true,
             tab: Tab::Practice,
             loading: None,
             lyrics_rx: None,
             lyrics_job: 0,
             lyrics_source: String::new(),
-            auto_lyrics: true,
             search_open: false,
             search_title: String::new(),
             search_artist: String::new(),
@@ -366,7 +422,6 @@ impl App {
             practice_mode: EchoMode::Guided,
             practice_order: PracticeOrder::Sequential,
             ladder: LadderPreset::Gentle,
-            pass_score: 65.0,
             last_results: Vec::new(),
             due_lines: Vec::new(),
             due_cards: Vec::new(),
@@ -389,35 +444,27 @@ impl App {
             hearing_take: false,
             only_me: false,
             checking: None,
-            my_delay: 0.0,
             listed_line: None,
             last_score: None,
-            crow: Crow::new(Show::Animated),
-            level_avg: 0.0,
-            seen_scores: 0,
+            set: Settings::default(),
+            saved: Settings::default(),
+            settings_page: 0,
+            themes: theme::saved(&options::themes_dir()),
+            theme_name: String::new(),
+            fonts_in_use: None,
+            look_in_use: None,
+            recent: Vec::new(),
+            ctx: cc.egui_ctx.clone(),
             lane: LaneState::default(),
             status,
         };
-        app.auto_lyrics = app
-            .store
-            .as_ref()
-            .and_then(|s| s.setting("auto_lyrics_online").ok().flatten())
-            .as_deref()
-            != Some("0");
-        app.my_delay = app
-            .store
-            .as_ref()
-            .and_then(|s| s.setting("voice_delay").ok().flatten())
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0.0);
-        if let Some(v) = app
-            .store
-            .as_ref()
-            .and_then(|s| s.setting("crow").ok().flatten())
-        {
-            if let Some(show) = Show::ALL.into_iter().find(|x| x.label() == v) {
-                app.crow.show = show;
-            }
+        if let Some(st) = &app.store {
+            app.set = Settings::load(st);
+            app.saved = app.set.clone();
+        }
+        app.apply_look(&cc.egui_ctx);
+        if app.set.start_library {
+            app.tab = Tab::Library;
         }
         // Re-load the last dictionary in the background.
         if let Some(path) = app
@@ -429,8 +476,18 @@ impl App {
         }
         app.refresh_review();
         app.reload_tracks();
-        app.start_scan();
+        if app.set.scan {
+            app.start_scan();
+        }
         app
+    }
+
+    /// Open the last song again, if the user wants that.
+    pub fn reopen_last(&mut self) {
+        let p = PathBuf::from(&self.set.last_song);
+        if self.set.reopen && p.is_file() {
+            self.open_song(p);
+        }
     }
 
     fn send(&mut self, cmd: Command) {
@@ -442,7 +499,12 @@ impl App {
     fn position_secs(&self) -> f64 {
         match (&self.engine, &self.song) {
             (Some(e), Some(s)) => {
-                let t = e.status().position() as f64 / s.sample_rate as f64;
+                let mut t = e.status().position() as f64 / s.sample_rate as f64;
+                if e.status().is_playing() {
+                    // What the device can't know about, such as Bluetooth.
+                    let speed = if self.hearing_take { 1.0 } else { self.speed };
+                    t = (t - self.set.sound_delay * speed).max(0.0);
+                }
                 // A recording plays in its own time; show where that is in the song.
                 self.take_clock()
                     .map_or(t, |(start, speed)| start + t * speed)
@@ -481,8 +543,9 @@ impl App {
         self.stop_practice();
         self.stop_singing();
         self.checking = None;
+        self.set.last_song = path.to_string_lossy().into_owned();
         let (tx, rx) = channel();
-        self.status = format!("Loading {}...", path.display());
+        self.status = format!("Loading {}", path.display());
         std::thread::spawn(move || {
             let _ = tx.send(load_song(path).map_err(|e| format!("{e:#}")));
         });
@@ -505,8 +568,14 @@ impl App {
         self.send(Command::SetSpeed(self.speed));
         self.send(Command::SetPitch(self.pitch as f64));
         self.send(Command::SetVocal(self.vocal));
-        self.send(Command::SetVolume(self.volume));
+        self.send(Command::SetVolume(self.set.volume as f32));
         self.hearing_take = false;
+        let (mut art, mut back) = (None, None);
+        if let Some(c) = r.cover {
+            let load = |n: &str, i| self.ctx.load_texture(n, i, egui::TextureOptions::LINEAR);
+            art = Some(load("cover", c.art));
+            back = Some(load("backdrop", c.back));
+        }
         self.song = Some(Song {
             track: r.track.clone(),
             id,
@@ -521,6 +590,9 @@ impl App {
             karaoke_ok: r.karaoke_ok,
             centre: r.centre,
             vocal_env: Arc::new(r.vocal_env),
+            cover: art,
+            backdrop: back,
+            format: r.format,
         });
         self.start_song_map();
         self.selected = self.pending_select.take();
@@ -552,7 +624,7 @@ impl App {
                 self.set_lyrics_text(&text, true);
                 self.lyrics_source = source;
                 // Lyrics in your library were already checked (or hand-tuned).
-                let note = if from_library {
+                let note = if from_library || !self.set.check_timing {
                     None
                 } else {
                     self.auto_sync(false)
@@ -563,14 +635,11 @@ impl App {
                     note.map(|n| format!(" {n}")).unwrap_or_default()
                 );
             }
-            None if self.auto_lyrics => {
-                self.status = format!("Loaded \"{title}\". Looking for lyrics online...");
+            None if self.set.auto_lyrics => {
+                self.status = format!("Loaded \"{title}\". Searching for lyrics online");
                 self.start_auto_lyrics();
             }
-            None => {
-                self.status =
-                    format!("Loaded \"{title}\". No lyrics found. Use Lyrics > Search online.")
-            }
+            None => self.status = format!("Loaded \"{title}\". No lyrics found."),
         }
         if self.lyrics.lines.is_empty() {
             self.lyrics.title = Some(title);
@@ -900,8 +969,8 @@ impl App {
             mode: self.practice_mode,
             order: self.practice_order,
             speeds: self.ladder.speeds(),
-            pass_score: self.pass_score,
-            max_attempts: MAX_ATTEMPTS,
+            pass_score: self.set.pass_score as f32,
+            max_attempts: self.set.tries as u32,
         };
         self.start_practice_with(lines, cfg);
     }
@@ -913,8 +982,8 @@ impl App {
             mode: EchoMode::Guided,
             order: PracticeOrder::Sequential,
             speeds: vec![0.5, 0.75, 1.0],
-            pass_score: self.pass_score,
-            max_attempts: MAX_ATTEMPTS,
+            pass_score: self.set.pass_score as f32,
+            max_attempts: self.set.tries as u32,
         };
         self.selected = Some(i);
         self.tab = Tab::Practice;
@@ -928,7 +997,7 @@ impl App {
         self.send(Command::SetSpeed(0.5));
         self.loop_line = true;
         self.play_line(i);
-        self.status = "Looping this line at 50%. Press Space to stop, or untick Loop line.".into();
+        self.status = "Looping line at 50%".into();
     }
 
     fn start_practice_with(&mut self, lines: (usize, usize), cfg: PracticeConfig) {
@@ -937,7 +1006,7 @@ impl App {
         self.tab = Tab::Practice;
         self.way = Way::Learn;
         if !self.lyrics.is_synced() {
-            self.status = "Practice needs synced lyrics (timestamps). Tap-sync them first.".into();
+            self.status = "Lyrics have no times".into();
             return;
         }
         if self.song.is_none() {
@@ -959,11 +1028,11 @@ impl App {
         let engine = self.engine.as_mut().unwrap();
         let mut p = Practice::start(cfg, spans, lines, sr, engine, mic);
         p.transpose = self.pitch as f32;
+        p.delay = self.set.sound_delay + self.set.voice_delay + sing::MIC_DELAY;
         self.practice = Some(p);
         self.last_results.clear();
         self.tap_sync = None;
-        self.seen_scores = 0;
-        self.status = "Practice started. Use headphones, so the mic hears only you.".into();
+        self.status = "Practice started. Use headphones.".into();
     }
 
     fn stop_practice(&mut self) {
@@ -988,23 +1057,15 @@ impl App {
             return;
         };
         let results = p.tick(engine, &song.guide, song.sample_rate, &self.lane.words);
-        if p.scored != self.seen_scores {
-            self.seen_scores = p.scored;
-            let passed = p
-                .last_score
-                .as_ref()
-                .is_some_and(|s| s.total >= p.session.config().pass_score);
-            self.crow.react(passed);
-        }
         if let Some((a, _)) = p.session.current_unit() {
-            if self.follow {
+            if self.set.follow {
                 self.selected = Some(a);
             }
         }
         let finished = p.finished;
         self.record_results(results);
         if finished {
-            self.status = "Practice session complete.".into();
+            self.status = "Practice finished".into();
             self.stop_practice();
         }
     }
@@ -1014,7 +1075,7 @@ impl App {
         for r in &results {
             // Skipped before the melody was sung: that says nothing about how
             // well the line is known, so leave its review schedule alone.
-            if !r.passed && r.best_score == 0.0 && r.attempts < MAX_ATTEMPTS {
+            if !r.passed && r.best_score == 0.0 && r.attempts < self.set.tries as u32 {
                 continue;
             }
             if let (Some(st), Some(id)) = (&self.store, id) {
@@ -1037,6 +1098,9 @@ impl App {
         self.due_cards = st.due_cards(now, 200).unwrap_or_default();
         self.card_revealed = false;
         self.library = st.songs().unwrap_or_default();
+        self.recent = (0..self.library.len()).collect();
+        self.recent
+            .sort_by_key(|&i| std::cmp::Reverse(self.library[i].id));
         let mut cache: std::collections::HashMap<SongId, Lyrics> = Default::default();
         self.due_lines = st
             .due_lines(now, 200)
@@ -1068,22 +1132,30 @@ impl App {
     // ---- input -------------------------------------------------------------------
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::F)) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             self.tab = Tab::Library;
             self.practised_only = false;
             self.focus_search = true;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
+            self.stop_singing();
+            self.tab = Tab::Settings;
+        }
+        if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
+            self.tab = Tab::Practice;
+            self.open_song(p);
         }
         if ctx.wants_keyboard_input() {
             return;
         }
         let (space, back, left, right, up, down) = ctx.input(|i| {
             (
-                i.key_pressed(Key::Space),
-                i.key_pressed(Key::Backspace),
-                i.key_pressed(Key::ArrowLeft),
-                i.key_pressed(Key::ArrowRight),
-                i.key_pressed(Key::ArrowUp),
-                i.key_pressed(Key::ArrowDown),
+                i.key_pressed(egui::Key::Space),
+                i.key_pressed(egui::Key::Backspace),
+                i.key_pressed(egui::Key::ArrowLeft),
+                i.key_pressed(egui::Key::ArrowRight),
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::ArrowDown),
             )
         });
         if let Some(next) = self.tap_sync {
@@ -1118,7 +1190,7 @@ impl App {
             return;
         }
         if left || right {
-            let t = self.position_secs() + if left { -5.0 } else { 5.0 };
+            let t = self.position_secs() + if left { -self.set.step } else { self.set.step };
             self.seek_secs(t);
         }
         if (up || down) && !self.lyrics.lines.is_empty() {
@@ -1129,6 +1201,21 @@ impl App {
                 (None, _) => 0,
             };
             self.select_line(i, true);
+        }
+        // A focused button takes Enter for itself.
+        let free = self.practice.is_none() && ctx.memory(|m| m.focused().is_none());
+        let hit = |k| ctx.input(|i| i.key_pressed(k) && i.modifiers.is_none());
+        if let Some(i) = self.selected.filter(|_| free && self.song.is_some()) {
+            if hit(egui::Key::Enter) {
+                self.play_line(i);
+            }
+            if hit(egui::Key::L) {
+                self.loop_line ^= true;
+                self.apply_loop();
+            }
+            if hit(egui::Key::P) {
+                self.drill_line(i);
+            }
         }
     }
 
@@ -1191,8 +1278,8 @@ impl eframe::App for App {
         self.tick_singing();
         self.update_lane();
         self.tick_practice();
-        self.update_crow(ctx.input(|i| i.unstable_dt));
         self.handle_keys(ctx);
+        self.apply_look(ctx);
 
         self.top_bar(ctx);
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
@@ -1212,19 +1299,37 @@ impl eframe::App for App {
             }
             Tab::Words => {
                 self.side_panel(ctx);
-                egui::CentralPanel::default().show(ctx, |ui| self.lyrics_view(ui));
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(th().case).inner_margin(6))
+                    .show(ctx, |ui| {
+                        section(ui, "Lyrics", |_| {}, |ui| self.lyrics_view(ui))
+                    });
             }
             Tab::Recordings => {
-                egui::CentralPanel::default().show(ctx, |ui| self.recordings_view(ui));
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(th().case).inner_margin(6))
+                    .show(ctx, |ui| self.recordings_view(ui));
             }
             Tab::Review => {
-                egui::CentralPanel::default().show(ctx, |ui| self.review_view(ui));
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(th().case).inner_margin(6))
+                    .show(ctx, |ui| self.review_view(ui));
+            }
+            Tab::Settings => {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(th().case).inner_margin(6))
+                    .show(ctx, |ui| self.settings_view(ui));
             }
             Tab::Library => {
-                egui::CentralPanel::default().show(ctx, |ui| self.library_view(ui));
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(th().case).inner_margin(6))
+                    .show(ctx, |ui| {
+                        section(ui, "Library", |_| {}, |ui| self.library_view(ui))
+                    });
             }
         }
         self.windows(ctx);
+        self.save_settings(ctx);
 
         // Showing a frame costs far more than drawing it (graphics drivers can
         // use half a core at 60 a second), so show only as many as help.
@@ -1239,12 +1344,12 @@ impl eframe::App for App {
         let song_shown = matches!(self.tab, Tab::Practice | Tab::Words);
         let looking = ctx.input(|i| i.focused);
         let fps = if singing {
-            60.0
-        } else if song_shown && (self.is_playing() || self.crow.busy()) {
+            self.set.fps_sing
+        } else if song_shown && self.is_playing() {
             if looking {
-                30.0
+                self.set.fps
             } else {
-                10.0
+                self.set.fps_away
             }
         } else if waiting {
             15.0
@@ -1272,17 +1377,9 @@ impl App {
                         ui.close_menu();
                         self.open_song_dialog();
                     }
-                    if ui
-                        .button("Load dictionary (kaikki.org .jsonl)...")
-                        .clicked()
-                    {
+                    if ui.button("Load dictionary...").clicked() {
                         ui.close_menu();
-                        if let Some(p) = rfd::FileDialog::new()
-                            .add_filter("Wiktionary JSONL", &["jsonl", "json"])
-                            .pick_file()
-                        {
-                            self.start_dict_load(p);
-                        }
+                        self.load_dictionary_dialog();
                     }
                 });
                 ui.menu_button("Lyrics", |ui| {
@@ -1316,17 +1413,6 @@ impl App {
                         ui.close_menu();
                         self.paste_text = self.lyrics.plain_text();
                         self.paste_open = true;
-                    }
-                    if ui
-                        .checkbox(&mut self.auto_lyrics, "Find lyrics online automatically")
-                        .changed()
-                    {
-                        if let Some(st) = &self.store {
-                            let _ = st.set_setting(
-                                "auto_lyrics_online",
-                                if self.auto_lyrics { "1" } else { "0" },
-                            );
-                        }
                     }
                     ui.separator();
                     let synced = self.lyrics.is_synced();
@@ -1391,19 +1477,6 @@ impl App {
                         }
                     }
                 });
-                ui.menu_button("View", |ui| {
-                    ui.label("Crow");
-                    for show in Show::ALL {
-                        if ui
-                            .radio_value(&mut self.crow.show, show, show.label())
-                            .changed()
-                        {
-                            if let Some(st) = &self.store {
-                                let _ = st.set_setting("crow", show.label());
-                            }
-                        }
-                    }
-                });
                 ui.add(egui::Separator::default().spacing(17.0));
                 for (tab, label) in [
                     (Tab::Library, "Library"),
@@ -1411,8 +1484,9 @@ impl App {
                     (Tab::Words, "Words"),
                     (Tab::Recordings, "Recordings"),
                     (Tab::Review, "Review"),
+                    (Tab::Settings, "Settings"),
                 ] {
-                    if ui.selectable_label(self.tab == tab, label).clicked() && self.tab != tab {
+                    if ui.add(Key::new(label).on(self.tab == tab)).clicked() && self.tab != tab {
                         self.tab = tab;
                         self.stop_singing();
                         if matches!(tab, Tab::Review | Tab::Library) {
@@ -1433,6 +1507,16 @@ impl App {
         });
     }
 
+    /// A word list from kaikki.org, made from Wiktionary.
+    fn load_dictionary_dialog(&mut self) {
+        if let Some(p) = rfd::FileDialog::new()
+            .add_filter("Wiktionary JSONL", &["jsonl", "json"])
+            .pick_file()
+        {
+            self.start_dict_load(p);
+        }
+    }
+
     fn open_lyrics_search(&mut self) {
         let Some(s) = &self.song else { return };
         self.search_title = auto::title_candidates(&s.title)
@@ -1446,7 +1530,7 @@ impl App {
 
     fn tap_banner(&mut self, ui: &mut egui::Ui, next: usize) {
         egui::Frame::new()
-            .fill(ACCENT.gamma_multiply(0.25))
+            .fill(th().song.gamma_multiply(0.25))
             .inner_margin(8.0)
             .corner_radius(6.0)
             .show(ui, |ui| {
@@ -1455,12 +1539,12 @@ impl App {
                         RichText::new(format!("Line {} of {}", next + 1, self.lyrics.lines.len()))
                             .strong(),
                     );
-                    ui.label("Press Space when this line starts:");
+                    ui.label("Press Space when this starts:");
                     ui.label(RichText::new(&self.lyrics.lines[next].text).strong());
-                    if ui.button("Finish now").clicked() {
+                    if ui.key("Finish now").clicked() {
                         self.finish_tap_sync();
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.key("Cancel").clicked() {
                         self.cancel_tap_sync();
                     }
                 });
@@ -1469,7 +1553,7 @@ impl App {
 
     fn lyrics_view(&mut self, ui: &mut egui::Ui) {
         if self.song.is_none() {
-            ui.label("Open a song first. Its words, their meanings and your notes appear here.");
+            ui.label(RichText::new("No song open").weak());
             return;
         }
         if let Some(next) = self.tap_sync {
@@ -1479,7 +1563,7 @@ impl App {
             let msg = if self.lyrics_rx.is_some() {
                 "Looking for lyrics online..."
             } else {
-                "No lyrics. Use the Lyrics menu: search online, open a .lrc file, or paste text."
+                "No lyrics"
             };
             ui.label(RichText::new(msg).weak());
             return;
@@ -1506,80 +1590,142 @@ impl App {
         let mut hovered: Option<usize> = None;
         let can_act = self.practice.is_none() && self.tap_sync.is_none() && self.lyrics.is_synced();
 
-        egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-            ui.add_space(8.0);
-            for (i, line) in self.lyrics.lines.iter().enumerate() {
-                let is_now = playing_line == Some(i);
-                let is_sel = self.selected == Some(i);
-                let fill = if is_sel { SELECT.gamma_multiply(0.18) } else { Color32::TRANSPARENT };
-                let notes = self.annotations.iter().filter(|a| a.line_index == i as i64).count();
-                let prog = self.progress.get(&(i as i64)).copied();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                ui.add_space(8.0);
+                for (i, line) in self.lyrics.lines.iter().enumerate() {
+                    let is_now = playing_line == Some(i);
+                    let is_sel = self.selected == Some(i);
+                    let fill = if is_sel {
+                        th().select.gamma_multiply(0.18)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let notes = self
+                        .annotations
+                        .iter()
+                        .filter(|a| a.line_index == i as i64)
+                        .count();
+                    let prog = self.progress.get(&(i as i64)).copied();
 
-                let row = ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                // Fixed-width slot so rows don't shift when buttons appear.
-                ui.allocate_ui_with_layout(Vec2::new(150.0, 24.0), egui::Layout::right_to_left(Align::Center), |ui| {
-                    ui.set_min_width(150.0);
-                    if can_act && (self.hover_line == Some(i) || is_sel) {
-                        if ui.small_button("Practice").on_hover_text("Hear it slowly, repeat it, then speed up as you pass").clicked() {
-                            action = Some((i, true));
-                        }
-                        if ui.small_button("Slow").on_hover_text("Loop this line at 50% speed").clicked() {
-                            action = Some((i, false));
-                        }
-                    }
-                });
-                let resp = egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(8, 4)).corner_radius(6.0).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    // Explicit: the row around this runs right to left, which
-                    // would also reverse the words.
-                    ui.with_layout(egui::Layout::left_to_right(Align::Center).with_main_wrap(true), |ui| {
-                        let ts = line.start.map(fmt_time).unwrap_or_else(|| "--:--".into());
-                        ui.label(RichText::new(ts).monospace().weak().small());
-                        let size = if is_now { 22.0 } else { 17.0 };
-                        if is_now && !line.words.is_empty() {
-                            // Word-level karaoke fill.
-                            for w in &line.words {
-                                let sung = w.start <= pos;
-                                let c = if sung { ACCENT } else { ui.visuals().text_color() };
-                                ui.label(RichText::new(&w.text).size(size).color(c).strong());
+                    let row = ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                            // Fixed-width slot so rows don't shift when buttons appear.
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(150.0, 24.0),
+                                egui::Layout::right_to_left(Align::Center),
+                                |ui| {
+                                    ui.set_min_width(150.0);
+                                    if can_act && (self.hover_line == Some(i) || is_sel) {
+                                        if ui
+                                            .key("Practice")
+                                            .on_hover_text("Learn this line")
+                                            .clicked()
+                                        {
+                                            action = Some((i, true));
+                                        }
+                                        if ui
+                                            .key("Slow")
+                                            .on_hover_text("Loop this line at 50% speed")
+                                            .clicked()
+                                        {
+                                            action = Some((i, false));
+                                        }
+                                    }
+                                },
+                            );
+                            let resp = egui::Frame::new()
+                                .fill(fill)
+                                .inner_margin(egui::Margin::symmetric(8, 4))
+                                .corner_radius(6.0)
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    // Explicit: the row around this runs right to left, which
+                                    // would also reverse the words.
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(Align::Center)
+                                            .with_main_wrap(true),
+                                        |ui| {
+                                            let ts = line
+                                                .start
+                                                .map(fmt_time)
+                                                .unwrap_or_else(|| "--:--".into());
+                                            ui.label(RichText::new(ts).monospace().weak().small());
+                                            let size = if is_now { 22.0 } else { 17.0 };
+                                            if is_now && !line.words.is_empty() {
+                                                // Word-level karaoke fill.
+                                                for w in &line.words {
+                                                    let sung = w.start <= pos;
+                                                    let c = if sung {
+                                                        th().song
+                                                    } else {
+                                                        ui.visuals().text_color()
+                                                    };
+                                                    ui.label(
+                                                        RichText::new(&w.text)
+                                                            .size(size)
+                                                            .color(c)
+                                                            .strong(),
+                                                    );
+                                                }
+                                            } else {
+                                                let mut rt = RichText::new(&line.text).size(size);
+                                                if is_now {
+                                                    rt = rt.color(th().song).strong();
+                                                }
+                                                ui.label(rt);
+                                            }
+                                            if notes > 0 {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "{notes} note{}",
+                                                        if notes == 1 { "" } else { "s" }
+                                                    ))
+                                                    .small()
+                                                    .color(th().lit),
+                                                );
+                                            }
+                                            if let Some(p) = prog {
+                                                let c =
+                                                    if p.best_score >= self.set.pass_score as f32 {
+                                                        th().you
+                                                    } else {
+                                                        th().miss
+                                                    };
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "best {:.0}",
+                                                        p.best_score
+                                                    ))
+                                                    .small()
+                                                    .color(c),
+                                                );
+                                            }
+                                        },
+                                    );
+                                });
+                            let r = resp.response.interact(egui::Sense::click());
+                            if r.clicked() {
+                                clicked = Some((i, false));
                             }
-                        } else {
-                            let mut rt = RichText::new(&line.text).size(size);
-                            if is_now {
-                                rt = rt.color(ACCENT).strong();
+                            if r.double_clicked() {
+                                clicked = Some((i, true));
                             }
-                            ui.label(rt);
-                        }
-                        if notes > 0 {
-                            ui.label(RichText::new(format!("{notes} note{}", if notes == 1 { "" } else { "s" })).small().color(SELECT));
-                        }
-                        if let Some(p) = prog {
-                            let c = if p.best_score >= self.pass_score { Color32::from_rgb(90, 200, 120) } else { Color32::from_rgb(220, 120, 90) };
-                            ui.label(RichText::new(format!("best {:.0}", p.best_score)).small().color(c));
-                        }
+                            r
+                        })
+                        .inner
                     });
-                });
-                let r = resp.response.interact(egui::Sense::click());
-                if r.clicked() {
-                    clicked = Some((i, false));
+                    let r = row.inner;
+                    if row.response.contains_pointer() {
+                        hovered = Some(i);
+                    }
+                    if self.set.follow && follow_target == Some(i) {
+                        r.scroll_to_me(Some(Align::Center));
+                    }
                 }
-                if r.double_clicked() {
-                    clicked = Some((i, true));
-                }
-                r
-                }).inner
-                });
-                let r = row.inner;
-                if row.response.contains_pointer() {
-                    hovered = Some(i);
-                }
-                if self.follow && follow_target == Some(i) {
-                    r.scroll_to_me(Some(Align::Center));
-                }
-            }
-            ui.add_space(120.0);
-        });
+                ui.add_space(120.0);
+            });
 
         self.hover_line = hovered;
         match action {
@@ -1598,165 +1744,240 @@ impl App {
     }
 
     fn side_panel(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::right("side").default_width(340.0).resizable(true).show(ctx, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-                let Some(i) = self.selected.filter(|&i| i < self.lyrics.lines.len()) else {
-                    ui.heading("Line details");
-                    ui.label(RichText::new("Click a lyric line to see its words, meaning and your notes.").weak());
-                    return;
-                };
-                let line = self.lyrics.lines[i].clone();
-                ui.heading(format!("Line {}", i + 1));
-                if let (Some(s), Some(e)) = (line.start, line.end) {
-                    ui.label(RichText::new(format!("{} - {}", fmt_time(s), fmt_time(e))).weak().monospace());
-                }
-                ui.label(RichText::new(&line.text).size(18.0).strong());
-                ui.horizontal(|ui| {
-                    let can = self.practice.is_none() && line.start.is_some();
-                    if ui.add_enabled(can, egui::Button::new("Play line")).clicked() {
-                        self.play_line(i);
-                    }
-                    if ui.add_enabled(can, egui::Button::new("Play at 70%")).clicked() {
-                        self.speed = 0.7;
-                        self.send(Command::SetSpeed(0.7));
-                        self.play_line(i);
-                    }
-                });
-
-                ui.separator();
-                ui.label(RichText::new("Words (click to look up)").small().weak());
-                ui.horizontal_wrapped(|ui| {
-                    for w in tokenize(&line.text) {
-                        let sel = self.lookup_word.as_deref() == Some(w.as_str());
-                        if ui.selectable_label(sel, &w).clicked() {
-                            self.note_word = w.clone();
-                            self.card_front = w.clone();
-                            self.lookup_word = Some(w);
+        egui::SidePanel::right("side")
+            .default_width(340.0)
+            .resizable(true)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false; 2])
+                    .show(ui, |ui| {
+                        let Some(i) = self.selected.filter(|&i| i < self.lyrics.lines.len()) else {
+                            ui.label(RichText::new("No line selected").weak());
+                            return;
+                        };
+                        let line = self.lyrics.lines[i].clone();
+                        ui.heading(format!("Line {}", i + 1));
+                        if let (Some(s), Some(e)) = (line.start, line.end) {
+                            ui.label(
+                                RichText::new(format!("{} - {}", fmt_time(s), fmt_time(e)))
+                                    .weak()
+                                    .monospace(),
+                            );
                         }
-                    }
-                });
-                if let Some(w) = self.lookup_word.clone() {
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(&w).strong().size(16.0));
-                        match &self.dict {
-                            Some(d) => {
-                                let entries = d.lookup(&w);
-                                if entries.is_empty() {
-                                    ui.label(RichText::new("Not in dictionary. Add your own meaning below.").weak());
-                                }
-                                for e in entries.iter().take(4) {
-                                    ui.label(RichText::new(&e.pos).italics().weak());
-                                    for (k, g) in e.glosses.iter().take(3).enumerate() {
-                                        ui.label(format!("{}. {g}", k + 1));
-                                    }
-                                }
-                                if let Some(g) = entries.first().and_then(|e| e.glosses.first()) {
-                                    if ui.small_button("Make flashcard from this meaning").clicked() {
-                                        self.card_front = w.clone();
-                                        self.card_back = g.clone();
-                                    }
-                                }
-                            }
-                            None => {
-                                ui.label(RichText::new("No dictionary loaded. Use File > Load dictionary, using a free Wiktionary dump from kaikki.org.").weak());
-                            }
-                        }
-                    });
-                }
-
-                ui.separator();
-                ui.label(RichText::new("Meaning & notes").strong());
-                let mut delete = None;
-                for a in self.annotations.iter().filter(|a| a.line_index == i as i64) {
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(&line.text).size(18.0).strong());
                         ui.horizontal(|ui| {
-                            let head = match &a.word {
-                                Some(w) if !w.is_empty() => format!("{}: \"{}\"", a.kind, w),
-                                _ => a.kind.clone(),
-                            };
-                            ui.label(RichText::new(head).small().color(SELECT));
-                            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                                if ui.small_button("Delete").on_hover_text("Delete note").clicked() {
-                                    delete = Some(a.id);
+                            let can = self.practice.is_none() && line.start.is_some();
+                            if ui.add_enabled(can, Key::new("Play line")).clicked() {
+                                self.play_line(i);
+                            }
+                            if ui.add_enabled(can, Key::new("Play at 70%")).clicked() {
+                                self.speed = 0.7;
+                                self.send(Command::SetSpeed(0.7));
+                                self.play_line(i);
+                            }
+                        });
+
+                        ui.separator();
+                        ui.label(RichText::new("Dictionary").small().weak());
+                        ui.horizontal_wrapped(|ui| {
+                            for w in tokenize(&line.text) {
+                                let sel = self.lookup_word.as_deref() == Some(w.as_str());
+                                if ui.selectable_label(sel, &w).clicked() {
+                                    self.note_word = w.clone();
+                                    self.card_front = w.clone();
+                                    self.lookup_word = Some(w);
+                                }
+                            }
+                        });
+                        if let Some(w) = self.lookup_word.clone() {
+                            egui::Frame::group(ui.style()).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(RichText::new(&w).strong().size(16.0));
+                                match &self.dict {
+                                    Some(d) => {
+                                        let entries = d.lookup(&w);
+                                        if entries.is_empty() {
+                                            ui.label(RichText::new("Not in dictionary").weak());
+                                        }
+                                        for e in entries.iter().take(4) {
+                                            ui.label(RichText::new(&e.pos).italics().weak());
+                                            for (k, g) in e.glosses.iter().take(3).enumerate() {
+                                                ui.label(format!("{}. {g}", k + 1));
+                                            }
+                                        }
+                                        if let Some(g) =
+                                            entries.first().and_then(|e| e.glosses.first())
+                                        {
+                                            if ui.key("Make card").clicked() {
+                                                self.card_front = w.clone();
+                                                self.card_back = g.clone();
+                                            }
+                                        }
+                                    }
+                                    None => {
+                                        ui.label(RichText::new("No dictionary loaded").weak());
+                                    }
                                 }
                             });
+                        }
+
+                        ui.separator();
+                        ui.label(RichText::new("Notes").strong());
+                        let mut delete = None;
+                        for a in self.annotations.iter().filter(|a| a.line_index == i as i64) {
+                            egui::Frame::group(ui.style()).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let head = match &a.word {
+                                        Some(w) if !w.is_empty() => {
+                                            format!("{}: \"{}\"", a.kind, w)
+                                        }
+                                        _ => a.kind.clone(),
+                                    };
+                                    ui.label(RichText::new(head).small().color(th().lit));
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .key("Delete")
+                                                .on_hover_text("Delete note")
+                                                .clicked()
+                                            {
+                                                delete = Some(a.id);
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.label(&a.text);
+                            });
+                        }
+                        if let (Some(id), Some(st)) = (delete, &self.store) {
+                            let _ = st.delete_annotation(id);
+                            self.reload_song_data();
+                        }
+
+                        let song_id = self.song.as_ref().and_then(|s| s.id);
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("note_kind")
+                                .selected_text(&self.note_kind)
+                                .show_ui(ui, |ui| {
+                                    for k in ANNOTATION_KINDS {
+                                        ui.selectable_value(&mut self.note_kind, k.to_string(), k);
+                                    }
+                                });
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.note_word)
+                                    .hint_text("Word")
+                                    .desired_width(120.0),
+                            );
                         });
-                        ui.label(&a.text);
-                    });
-                }
-                if let (Some(id), Some(st)) = (delete, &self.store) {
-                    let _ = st.delete_annotation(id);
-                    self.reload_song_data();
-                }
-
-                let song_id = self.song.as_ref().and_then(|s| s.id);
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt("note_kind").selected_text(&self.note_kind).show_ui(ui, |ui| {
-                        for k in ANNOTATION_KINDS {
-                            ui.selectable_value(&mut self.note_kind, k.to_string(), k);
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.note_text)
+                                .hint_text("Note")
+                                .desired_rows(3)
+                                .desired_width(f32::INFINITY),
+                        );
+                        if ui
+                            .add_enabled(
+                                song_id.is_some() && !self.note_text.trim().is_empty(),
+                                Key::new("Save note"),
+                            )
+                            .clicked()
+                        {
+                            if let (Some(st), Some(id)) = (&self.store, song_id) {
+                                let word = Some(self.note_word.trim()).filter(|w| !w.is_empty());
+                                let _ = st.add_annotation(
+                                    id,
+                                    i as i64,
+                                    word,
+                                    &self.note_kind,
+                                    self.note_text.trim(),
+                                );
+                                self.note_text.clear();
+                                self.reload_song_data();
+                            }
                         }
-                    });
-                    ui.add(egui::TextEdit::singleline(&mut self.note_word).hint_text("word (optional)").desired_width(120.0));
-                });
-                ui.add(egui::TextEdit::multiline(&mut self.note_text).hint_text("What does this line mean? Slang, idiom, translation, pronunciation tips...").desired_rows(3).desired_width(f32::INFINITY));
-                if ui.add_enabled(song_id.is_some() && !self.note_text.trim().is_empty(), egui::Button::new("Save note")).clicked() {
-                    if let (Some(st), Some(id)) = (&self.store, song_id) {
-                        let word = Some(self.note_word.trim()).filter(|w| !w.is_empty());
-                        let _ = st.add_annotation(id, i as i64, word, &self.note_kind, self.note_text.trim());
-                        self.note_text.clear();
-                        self.reload_song_data();
-                    }
-                }
 
-                ui.separator();
-                ui.label(RichText::new("Flashcard").strong());
-                ui.add(egui::TextEdit::singleline(&mut self.card_front).hint_text("front (word or phrase)").desired_width(f32::INFINITY));
-                ui.add(egui::TextEdit::singleline(&mut self.card_back).hint_text("back (meaning)").desired_width(f32::INFINITY));
-                ui.horizontal(|ui| {
-                    if ui.small_button("Use whole line as front").clicked() {
-                        self.card_front = line.text.clone();
-                    }
-                    let ok = !self.card_front.trim().is_empty() && !self.card_back.trim().is_empty();
-                    if ui.add_enabled(ok, egui::Button::new("Add card")).clicked() {
-                        if let Some(st) = &self.store {
-                            let _ = st.add_card(song_id, self.card_front.trim(), self.card_back.trim());
-                            self.status = format!("Flashcard added: {}", self.card_front.trim());
-                            self.card_front.clear();
-                            self.card_back.clear();
-                        }
-                    }
-                });
+                        ui.separator();
+                        ui.label(RichText::new("Flashcard").strong());
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.card_front)
+                                .hint_text("Front")
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.card_back)
+                                .hint_text("Back")
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.key("Whole line").clicked() {
+                                self.card_front = line.text.clone();
+                            }
+                            let ok = !self.card_front.trim().is_empty()
+                                && !self.card_back.trim().is_empty();
+                            if ui.add_enabled(ok, Key::new("Add card")).clicked() {
+                                if let Some(st) = &self.store {
+                                    let _ = st.add_card(
+                                        song_id,
+                                        self.card_front.trim(),
+                                        self.card_back.trim(),
+                                    );
+                                    self.status =
+                                        format!("Flashcard added: {}", self.card_front.trim());
+                                    self.card_front.clear();
+                                    self.card_back.clear();
+                                }
+                            }
+                        });
+                    });
             });
-        });
     }
 
     fn review_view(&mut self, ui: &mut egui::Ui) {
         ui.columns(2, |cols| {
-            let ui = &mut cols[0];
-            ui.heading(format!("Lines due ({})", self.due_lines.len()));
-            ui.label(RichText::new("Lines come back on a spaced-repetition schedule (SM-2) based on how well you sang them.").small().weak());
             let mut open: Option<(SongRow, usize)> = None;
-            egui::ScrollArea::vertical().id_salt("due_lines").show(ui, |ui| {
-                for d in &self.due_lines {
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(format!("{} - {}", d.song.artist, d.song.title)).small().weak());
-                        ui.label(RichText::new(&d.text).size(16.0));
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("best {:.0} | {} attempts", d.progress.best_score, d.progress.attempts)).small());
-                            if ui.button("Practice").clicked() {
-                                open = Some((d.song.clone(), d.line as usize));
+            section(
+                &mut cols[0],
+                &format!("Lines due: {}", self.due_lines.len()),
+                |_| {},
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("due_lines")
+                        .show(ui, |ui| {
+                            for d in &self.due_lines {
+                                egui::Frame::group(ui.style()).show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} - {}",
+                                            d.song.artist, d.song.title
+                                        ))
+                                        .small()
+                                        .weak(),
+                                    );
+                                    ui.label(RichText::new(&d.text).size(16.0));
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "best {:.0} | {} attempts",
+                                                d.progress.best_score, d.progress.attempts
+                                            ))
+                                            .small(),
+                                        );
+                                        if ui.key("Practice").clicked() {
+                                            open = Some((d.song.clone(), d.line as usize));
+                                        }
+                                    });
+                                });
+                            }
+                            if self.due_lines.is_empty() {
+                                ui.label(RichText::new("None").weak());
                             }
                         });
-                    });
-                }
-                if self.due_lines.is_empty() {
-                    ui.label("Nothing due.");
-                }
-            });
+                },
+            );
             if let Some((song, line)) = open {
                 self.tab = Tab::Practice;
                 if self.song.as_ref().and_then(|s| s.id) == Some(song.id) {
@@ -1765,49 +1986,65 @@ impl App {
                     self.pending_select = Some(line);
                     self.open_song(PathBuf::from(&song.path));
                 } else {
-                    self.status = format!("File not found: {}. Open it again from its new location.", song.path);
+                    self.status = format!(
+                        "File not found: {}. Open it again from its new location.",
+                        song.path
+                    );
                 }
             }
 
-            let ui = &mut cols[1];
-            ui.heading(format!("Flashcards due ({})", self.due_cards.len()));
-            if let Some(card) = self.due_cards.first().cloned() {
-                egui::Frame::group(ui.style()).inner_margin(16.0).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new(&card.front).size(24.0).strong());
-                    ui.add_space(8.0);
-                    if self.card_revealed {
-                        ui.label(RichText::new(&card.back).size(18.0));
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            for (label, q) in [("Again", 1u8), ("Hard", 3), ("Good", 4), ("Easy", 5)] {
-                                if ui.button(label).clicked() {
-                                    if let Some(st) = &self.store {
-                                        let _ = st.review_card(&card, q, srs::now());
-                                    }
-                                    self.due_cards.remove(0);
-                                    self.card_revealed = false;
+            section(
+                &mut cols[1],
+                &format!("Flashcards due: {}", self.due_cards.len()),
+                |_| {},
+                |ui| {
+                    if let Some(card) = self.due_cards.first().cloned() {
+                        egui::Frame::group(ui.style())
+                            .inner_margin(16.0)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(RichText::new(&card.front).size(24.0).strong());
+                                ui.add_space(8.0);
+                                if self.card_revealed {
+                                    ui.label(RichText::new(&card.back).size(18.0));
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        for (label, q) in
+                                            [("Again", 1u8), ("Hard", 3), ("Good", 4), ("Easy", 5)]
+                                        {
+                                            if ui.key(label).clicked() {
+                                                if let Some(st) = &self.store {
+                                                    let _ = st.review_card(&card, q, srs::now());
+                                                }
+                                                self.due_cards.remove(0);
+                                                self.card_revealed = false;
+                                            }
+                                        }
+                                        if ui.key("Delete").on_hover_text("Delete card").clicked() {
+                                            if let Some(st) = &self.store {
+                                                let _ = st.delete_card(card.id);
+                                            }
+                                            self.due_cards.remove(0);
+                                            self.card_revealed = false;
+                                        }
+                                    });
+                                } else if ui.key("Show answer").clicked() {
+                                    self.card_revealed = true;
                                 }
-                            }
-                            if ui.small_button("Delete").on_hover_text("Delete card").clicked() {
-                                if let Some(st) = &self.store {
-                                    let _ = st.delete_card(card.id);
-                                }
-                                self.due_cards.remove(0);
-                                self.card_revealed = false;
-                            }
-                        });
-                    } else if ui.button("Show answer").clicked() {
-                        self.card_revealed = true;
+                            });
+                    } else {
+                        let total = self
+                            .store
+                            .as_ref()
+                            .and_then(|s| s.card_count().ok())
+                            .unwrap_or(0);
+                        ui.label(format!("None due, {total} in deck"));
                     }
-                });
-            } else {
-                let total = self.store.as_ref().and_then(|s| s.card_count().ok()).unwrap_or(0);
-                ui.label(format!("No cards due ({total} in deck). Add cards from the line panel."));
-            }
-            if ui.button("Refresh").clicked() {
-                self.refresh_review();
-            }
+                    if ui.key("Refresh").clicked() {
+                        self.refresh_review();
+                    }
+                },
+            );
         });
     }
 
@@ -1833,6 +2070,14 @@ impl App {
         self.scan_rx = Some(rx);
     }
 
+    fn add_folder(&mut self) {
+        if let (Some(dir), Some(st)) = (rfd::FileDialog::new().pick_folder(), &self.store) {
+            let _ = st.add_folder(&dir.to_string_lossy());
+            self.reload_tracks();
+            self.start_scan();
+        }
+    }
+
     fn play_track(&mut self, i: usize) {
         let path = PathBuf::from(&self.index.tracks[i].path);
         if !path.exists() {
@@ -1846,43 +2091,12 @@ impl App {
 
     fn library_view(&mut self, ui: &mut egui::Ui) {
         use std::sync::atomic::Ordering::Relaxed;
-        let mut rescan = false;
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.practised_only, false, "All music");
-            ui.selectable_value(&mut self.practised_only, true, "Opened songs");
-            ui.separator();
-            if ui.button("Add music folder...").clicked() {
-                if let (Some(dir), Some(st)) = (rfd::FileDialog::new().pick_folder(), &self.store) {
-                    let _ = st.add_folder(&dir.to_string_lossy());
-                    rescan = true;
-                }
-            }
-            let mut forget = None;
-            ui.add_enabled_ui(!self.folders.is_empty() && self.scan_rx.is_none(), |ui| {
-                ui.menu_button("Folders", |ui| {
-                    for f in &self.folders {
-                        ui.horizontal(|ui| {
-                            ui.label(f);
-                            if ui
-                                .small_button("Forget")
-                                .on_hover_text("Stop listing this folder. No files are deleted.")
-                                .clicked()
-                            {
-                                forget = Some(f.clone());
-                                ui.close_menu();
-                            }
-                        });
-                    }
-                    ui.separator();
-                    if ui.button("Check for changes now").clicked() {
-                        rescan = true;
-                        ui.close_menu();
-                    }
-                });
-            });
-            if let (Some(f), Some(st)) = (forget, &self.store) {
-                let _ = st.remove_folder(&f);
-                self.reload_tracks();
+            ui.pick(&mut self.practised_only, false, "All music");
+            ui.pick(&mut self.practised_only, true, "Opened songs");
+            ui.add_space(8.0);
+            if ui.key("Add folder").clicked() {
+                self.add_folder();
             }
             if self.scan_rx.is_some() {
                 ui.spinner();
@@ -1891,15 +2105,11 @@ impl App {
                     self.scan.done.load(Relaxed),
                     self.scan.total.load(Relaxed)
                 ));
-                if ui.small_button("Stop").clicked() {
+                if ui.key("Stop").clicked() {
                     self.scan.cancel.store(true, Relaxed);
                 }
             }
         });
-        if rescan {
-            self.reload_tracks();
-            self.start_scan();
-        }
         ui.add_space(4.0);
         if self.practised_only {
             self.practised_view(ui);
@@ -1908,7 +2118,7 @@ impl App {
 
         let mut play = None;
         ui.horizontal(|ui| {
-            let hint = "Search title, artist, album or file name";
+            let hint = "Search";
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.search)
                     .hint_text(hint)
@@ -1920,7 +2130,7 @@ impl App {
             if r.changed() {
                 self.found = self.index.search(&self.search);
             }
-            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 play = self.found.first().copied();
             }
             ui.label(
@@ -1934,12 +2144,29 @@ impl App {
         });
         ui.add_space(4.0);
         if self.index.tracks.is_empty() {
-            ui.label(RichText::new("Add the folder where you keep your music. Corvio reads the tags and never changes your files.").weak());
+            ui.label(RichText::new("No music folders").weak());
         }
 
         let width = ui.available_width() - 16.0;
         let cols = [width * 0.38, width * 0.25, width * 0.28, width * 0.09];
-        let height = 22.0;
+        let height = ui.spacing().interact_size.y;
+        let (head, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
+        let mut x = head.left() + 6.0;
+        for (name, w) in ["Title", "Artist", "Album", "Time"].into_iter().zip(cols) {
+            ui.painter().text(
+                egui::pos2(x, head.center().y),
+                egui::Align2::LEFT_CENTER,
+                name,
+                egui::TextStyle::Small.resolve(ui.style()),
+                th().weak,
+            );
+            x += w;
+        }
+        ui.painter().hline(
+            head.x_range(),
+            head.bottom(),
+            egui::Stroke::new(1.0, th().edge),
+        );
         // Only visible rows are laid out, so library size doesn't matter.
         egui::ScrollArea::vertical()
             .auto_shrink([false; 2])
@@ -1949,13 +2176,11 @@ impl App {
                     let t = &self.index.tracks[i];
                     let (rect, resp) =
                         ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
-                    if resp.hovered() {
-                        ui.painter()
-                            .rect_filled(rect, 3.0, SELECT.gamma_multiply(0.18));
-                    } else if row % 2 == 1 {
-                        ui.painter()
-                            .rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
-                    }
+                    let playing = self
+                        .song
+                        .as_ref()
+                        .is_some_and(|s| s.path == Path::new(&t.path));
+                    widgets::row_back(ui, rect, row, playing, resp.hovered());
                     let mut x = rect.left() + 6.0;
                     let secs = t.duration.round() as u64;
                     let len = format!("{}:{:02}", secs / 60, secs % 60);
@@ -1992,26 +2217,32 @@ impl App {
     }
 
     fn practised_view(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Songs are recognised by acoustic fingerprint, so notes and progress survive moving or re-encoding files.").small().weak());
         let mut open = None;
         let mut remove = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Grid::new("lib").striped(true).num_columns(4).show(ui, |ui| {
-                for s in &self.library {
-                    ui.label(RichText::new(&s.title).strong());
-                    ui.label(&s.artist);
-                    ui.label(fmt_time(s.duration));
-                    ui.horizontal(|ui| {
-                        if ui.button("Open").clicked() {
-                            open = Some(s.clone());
-                        }
-                        if ui.small_button("Remove").on_hover_text("Remove from library (deletes its notes and progress; the audio file is untouched)").clicked() {
-                            remove = Some(s.id);
-                        }
-                    });
-                    ui.end_row();
-                }
-            });
+            egui::Grid::new("lib")
+                .striped(true)
+                .num_columns(4)
+                .show(ui, |ui| {
+                    for s in &self.library {
+                        ui.label(RichText::new(&s.title).strong());
+                        ui.label(&s.artist);
+                        ui.label(fmt_time(s.duration));
+                        ui.horizontal(|ui| {
+                            if ui.key("Open").clicked() {
+                                open = Some(s.clone());
+                            }
+                            if ui
+                                .key("Remove")
+                                .on_hover_text("Deletes notes and progress, not the file")
+                                .clicked()
+                            {
+                                remove = Some(s.id);
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
         });
         if let Some(s) = open {
             if Path::new(&s.path).exists() {
@@ -2031,13 +2262,23 @@ impl App {
         if self.paste_open {
             let mut open = true;
             let mut apply = false;
-            egui::Window::new("Paste lyrics").open(&mut open).default_size([420.0, 480.0]).show(ctx, |ui| {
-                ui.label(RichText::new("Plain text (one line per lyric line) or LRC with [mm:ss.xx] timestamps.").small().weak());
-                egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                    ui.add(egui::TextEdit::multiline(&mut self.paste_text).desired_rows(18).desired_width(f32::INFINITY).code_editor());
+            egui::Window::new("Paste lyrics")
+                .open(&mut open)
+                .default_size([420.0, 480.0])
+                .show(ctx, |ui| {
+                    ui.label(RichText::new("Plain text or LRC").small().weak());
+                    egui::ScrollArea::vertical()
+                        .max_height(380.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut self.paste_text)
+                                    .desired_rows(18)
+                                    .desired_width(f32::INFINITY)
+                                    .code_editor(),
+                            );
+                        });
+                    apply = ui.key("Use these lyrics").clicked();
                 });
-                apply = ui.button("Use these lyrics").clicked();
-            });
             if apply {
                 let t = std::mem::take(&mut self.paste_text);
                 self.set_lyrics_text(&t, false);
@@ -2051,46 +2292,65 @@ impl App {
             let mut go = false;
             let mut chosen: Option<usize> = None;
             let song_dur = self.song.as_ref().map(|s| s.duration);
-            egui::Window::new("Search lyrics online").open(&mut open).default_size([640.0, 420.0]).show(ctx, |ui| {
-                ui.label(RichText::new("Searches lrclib.net (sends only the title and artist). Pick the version whose length matches your file.").small().weak());
-                ui.horizontal(|ui| {
-                    ui.label("Title");
-                    ui.add(egui::TextEdit::singleline(&mut self.search_title).desired_width(220.0));
-                    ui.label("Artist");
-                    ui.add(egui::TextEdit::singleline(&mut self.search_artist).desired_width(160.0));
-                    go = ui.button("Search").clicked();
-                    if self.search_rx.is_some() {
-                        ui.spinner();
-                    }
-                });
-                ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    egui::Grid::new("search_results").striped(true).num_columns(5).show(ui, |ui| {
-                        ui.label(RichText::new("Title").strong());
-                        ui.label(RichText::new("Artist / album").strong());
-                        ui.label(RichText::new("Length").strong());
-                        ui.label(RichText::new("Type").strong());
-                        ui.label("");
-                        ui.end_row();
-                        for (i, m) in self.search_results.iter().enumerate() {
-                            let t = &m.track;
-                            ui.label(t.track_name.as_deref().unwrap_or(""));
-                            ui.label(format!("{} / {}", t.artist_name.as_deref().unwrap_or(""), t.album_name.as_deref().unwrap_or("")));
-                            let len = t.duration.map(fmt_time).unwrap_or_default();
-                            let diff = match (t.duration, song_dur) {
-                                (Some(a), Some(b)) => format!(" ({:+.0} s)", a - b),
-                                _ => String::new(),
-                            };
-                            ui.label(format!("{len}{diff}"));
-                            ui.label(if t.is_synced() { "synced" } else { "plain" });
-                            if ui.button("Use").clicked() {
-                                chosen = Some(i);
-                            }
-                            ui.end_row();
+            egui::Window::new("Search lyrics online")
+                .open(&mut open)
+                .default_size([640.0, 420.0])
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new("lrclib.net receives the title and artist")
+                            .small()
+                            .weak(),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label("Title");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.search_title).desired_width(220.0),
+                        );
+                        ui.label("Artist");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.search_artist)
+                                .desired_width(160.0),
+                        );
+                        go = ui.key("Search").clicked();
+                        if self.search_rx.is_some() {
+                            ui.spinner();
                         }
                     });
+                    ui.separator();
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        egui::Grid::new("search_results")
+                            .striped(true)
+                            .num_columns(5)
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Title").strong());
+                                ui.label(RichText::new("Artist / album").strong());
+                                ui.label(RichText::new("Length").strong());
+                                ui.label(RichText::new("Type").strong());
+                                ui.label("");
+                                ui.end_row();
+                                for (i, m) in self.search_results.iter().enumerate() {
+                                    let t = &m.track;
+                                    ui.label(t.track_name.as_deref().unwrap_or(""));
+                                    ui.label(format!(
+                                        "{} / {}",
+                                        t.artist_name.as_deref().unwrap_or(""),
+                                        t.album_name.as_deref().unwrap_or("")
+                                    ));
+                                    let len = t.duration.map(fmt_time).unwrap_or_default();
+                                    let diff = match (t.duration, song_dur) {
+                                        (Some(a), Some(b)) => format!(" ({:+.0} s)", a - b),
+                                        _ => String::new(),
+                                    };
+                                    ui.label(format!("{len}{diff}"));
+                                    ui.label(if t.is_synced() { "synced" } else { "plain" });
+                                    if ui.key("Use").clicked() {
+                                        chosen = Some(i);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    });
                 });
-            });
             if go {
                 self.start_search();
             }
@@ -2162,74 +2422,5 @@ impl App {
             words: Vec::new(),
             rx: Some(rx),
         };
-    }
-
-    fn update_crow(&mut self, dt: f32) {
-        let playing = self.is_playing();
-        let peak = self.engine.as_ref().map_or(0.0, |e| e.status().peak());
-        self.level_avg += (peak - self.level_avg) * (dt.clamp(0.0, 0.05) * 2.0);
-        // How far the music is above its own recent average.
-        let beat = (peak / self.level_avg.max(0.02) - 0.8) * 1.5;
-        let busy = self.loading.is_some() || self.lyrics_rx.is_some() || self.search_rx.is_some();
-        let (mood, level, disc) = match &self.practice {
-            Some(p) => {
-                let speed = match p.session.stage() {
-                    Stage::ListenOriginal => 1.0,
-                    _ => p.session.speed(),
-                };
-                let disc = if playing { speed } else { 0.0 };
-                match p.session.stage() {
-                    Stage::ListenOriginal | Stage::ListenSlow => (Mood::Attend, beat, disc),
-                    Stage::YourTurn
-                        if p.has_backing() && self.position_secs() < self.lane.start =>
-                    {
-                        (Mood::Ready, 0.0, disc)
-                    }
-                    Stage::YourTurn => (Mood::Sing, p.mic_level() * 3.0, disc),
-                    Stage::Scoring => (Mood::Think, 0.0, 0.0),
-                    Stage::Finished => (Mood::Rest, 0.0, 0.0),
-                }
-            }
-            None if self.singing.is_some() && playing => {
-                let level = self.singing.as_ref().map_or(0.0, |s| s.level());
-                (Mood::Sing, level * 3.0, self.speed)
-            }
-            None if playing => (Mood::Groove, beat, self.speed),
-            None if busy => (Mood::Think, 0.0, 1.5),
-            None => (Mood::Rest, 0.0, 0.0),
-        };
-        self.crow.update(dt, mood, level, disc as f32);
-    }
-
-    /// The one instruction that matters right now.
-    fn coach_text(&self) -> String {
-        let Some(p) = &self.practice else {
-            return match self.lane.unit {
-                Some((a, _)) => format!("Line {}. Shall we?", a + 1),
-                None if self.lyrics.lines.is_empty() => "No lyrics yet.".into(),
-                None => "These lyrics have no timing yet. Use Lyrics > Tap to sync.".into(),
-            };
-        };
-        let missed = p
-            .last_score
-            .as_ref()
-            .filter(|s| s.total < p.session.config().pass_score && p.session.attempts() > 0);
-        match p.session.stage() {
-            Stage::ListenOriginal | Stage::ListenSlow => match missed {
-                Some(s) => format!("{} Listen again.", s.message),
-                None if p.session.stage() == Stage::ListenSlow => {
-                    "Same line, slower. Watch the words go by.".into()
-                }
-                None => "Listen first.".into(),
-            },
-            Stage::YourTurn => match (p.session.focus(), p.has_backing()) {
-                (Focus::Rhythm, _) => "Say the words in rhythm. Don't sing yet.".into(),
-                (Focus::OneNote, _) => "Same rhythm, sung on one comfortable note.".into(),
-                (Focus::Melody, true) => "Sing each word as the line crosses it.".into(),
-                (Focus::Melody, false) => "Your turn. Sing it back.".into(),
-            },
-            Stage::Scoring => "Checking.".into(),
-            Stage::Finished => "Done.".into(),
-        }
     }
 }

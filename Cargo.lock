@@ -845,6 +845,7 @@ dependencies = [
  "corvio-core",
  "eframe",
  "egui",
+ "image",
  "rfd",
  "winresource",
 ]
@@ -1797,6 +1798,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

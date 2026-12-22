@@ -12,11 +12,11 @@ A music app for Windows that teaches you to sing the songs you own. Play a song,
 
 1. Get `corvio-windows-x64.zip` from [Releases](../../releases).
 2. Unzip it and open `corvio.exe`. There is nothing to install.
-3. Press **Try the demo song**, then **Sing along**, then **Record**. Wear headphones.
+3. Press **Demo song**, then **Karaoke**, then the record button. Wear headphones.
 
 Windows may warn that the publisher is unknown, because the program is not signed. Choose **More info**, then **Run anyway**, or build it yourself with the steps below.
 
-**Privacy.** Your music, recordings and scores stay on your computer. If a song has no lyrics, Corvio sends its title, artist, album and length to [LRCLIB](https://lrclib.net) to look for them. You can turn that off in the Lyrics menu.
+**Privacy.** Your music, recordings and scores stay on your computer. If a song has no lyrics, Corvio sends its title, artist, album and length to [LRCLIB](https://lrclib.net) to look for them. You can turn that off in Settings > Lyrics.
 
 ## Build it yourself
 
@@ -26,8 +26,8 @@ You need [Rust](https://rustup.rs).
 cargo run --release -p corvio-app
 ```
 
-Press **Try the demo song**, then **Sing along**, then **Record**. Wear headphones.
-Yellow is the song's tune; teal is your voice. To regenerate the demo, run `python demo/make_demo.py`.
+Press **Demo song**, then **Karaoke**, then the record button. Wear headphones.
+Orange is the song's tune; teal is your voice. To regenerate the demo, run `python demo/make_demo.py`.
 
 Headless pipeline check (no GUI or audio device needed):
 
@@ -40,9 +40,10 @@ cargo run --release -p corvio-core --example inspect -- "demo/Corvio Demo - Line
 | Feature | How it works |
 |---|---|
 | Music library | Add your folders; tags are read in the background and search works as you type (Ctrl+F) |
-| Sing along | Records you over the song, with the singer's voice on or off. Your pitch is drawn on the melody as you sing, in any octave. Afterwards: a score and advice per line, playback with music or voice alone, and saving as WAV |
-| Coach | Teaches a line in steps: say it in rhythm, sing it on one note, then sing the melody from slow to full speed. Shows each word under its tick with its note, and marks where to come in. A crow gives the cues (View > Crow to calm or hide it) |
-| Practise one line | Sing > Learn by line: **Teach me line** takes it through the coach, from 50% speed up to full speed; **Hear it slowly** loops it at 50% |
+| Karaoke | Records you over the song, with the singer's voice on or off. Your pitch is drawn on the melody as you sing, in any octave. Afterwards: a score per line, playback with music or voice alone, and saving as WAV |
+| Learn | Teaches a line in steps: say it in rhythm, sing it on one note, then sing the melody from slow to full speed. Shows each word under its tick with its note |
+| Practise one line | **Start line** takes it from slow to full speed; **Loop at 50%** repeats it slowly |
+| Settings | Every colour, fonts, sizes, corners, delays, scoring, frame rates. A theme is a small text file you can share. The mascot can be removed |
 | Slow down without pitch change | Streaming **WSOLA** time-stretch, written from scratch and allocation-free, running in the audio callback |
 | Loop a line cleanly | Loop wrap goes through WSOLA's overlap-add, so it crossfades; 8 ms gain ramps on pause/play |
 | Change key (transpose) | WSOLA stretch then resample, so pitch moves by up to 6 semitones each way while tempo stays put; scoring follows the new key |
@@ -64,7 +65,7 @@ cargo run --release -p corvio-core --example inspect -- "demo/Corvio Demo - Line
 ## Architecture
 
 ```
-crates/corvio-core   (library, no UI, 64 unit tests)
+crates/corvio-core   (library, no UI)
   audio/   decode (symphonia, FFmpeg fallback in external.rs), engine (cpal + lock-free rtrb queues), input (mic)
   dsp/     wsola, karaoke, vad, yin, dtw, fingerprint
   lyrics/  lrc, lrclib, auto (source order and matching), align (timing check)

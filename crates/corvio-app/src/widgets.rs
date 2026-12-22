@@ -1,77 +1,18 @@
 //! Custom-painted widgets: waveform overview, pitch-contour plot and the
 //! coach's lane.
 
+use crate::theme::th;
 use corvio_core::practice::coach::{note_name, WordTick};
 use corvio_core::practice::take::{self, Note, Point};
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
-
-/// The song: its melody, its words, its playhead. A crow's beak.
-pub const SONG: Color32 = Color32::from_rgb(242, 184, 75);
-/// You: your pitch, your takes, the button that records you. A crow's sheen.
-pub const YOU: Color32 = Color32::from_rgb(79, 209, 181);
-pub const MISS: Color32 = Color32::from_rgb(240, 127, 106);
-pub const BACK: Color32 = Color32::from_rgb(29, 36, 51);
-pub const PANEL: Color32 = Color32::from_rgb(39, 48, 67);
-pub const RAISED: Color32 = Color32::from_rgb(55, 67, 93);
-const DEEP: Color32 = Color32::from_rgb(21, 27, 39);
-pub const ACCENT: Color32 = SONG;
-pub const SELECT: Color32 = Color32::from_rgb(124, 150, 205);
 
 pub fn lyric_font(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Name("lyrics".into()))
 }
 
-pub fn theme(ctx: &egui::Context) {
-    use egui::{FontId, TextStyle, Visuals};
-    let mut v = Visuals::dark();
-    v.panel_fill = BACK;
-    v.window_fill = PANEL;
-    v.extreme_bg_color = DEEP;
-    v.faint_bg_color = Color32::from_white_alpha(5);
-    v.override_text_color = None;
-    v.selection.bg_fill = Color32::from_rgb(70, 88, 130);
-    v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-    let text = Color32::from_rgb(232, 236, 243);
-    v.widgets.noninteractive.fg_stroke.color = text;
-    // egui mixes text halfway to this for secondary text.
-    v.widgets.noninteractive.weak_bg_fill = Color32::from_rgb(66, 82, 114);
-    v.widgets.noninteractive.bg_stroke.color = RAISED;
-    v.widgets.inactive.fg_stroke.color = text;
-    v.widgets.inactive.weak_bg_fill = RAISED;
-    v.widgets.inactive.bg_fill = RAISED;
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(72, 86, 117);
-    v.widgets.hovered.bg_fill = Color32::from_rgb(72, 86, 117);
-    v.widgets.active.weak_bg_fill = Color32::from_rgb(86, 102, 137);
-    v.slider_trailing_fill = true;
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.set_visuals(v);
-    ctx.style_mut(|s| {
-        for (style, size) in [
-            (TextStyle::Body, 15.0),
-            (TextStyle::Button, 15.0),
-            (TextStyle::Small, 13.0),
-            (TextStyle::Heading, 24.0),
-        ] {
-            s.text_styles.insert(style, FontId::proportional(size));
-        }
-        s.spacing.interact_size.y = 30.0;
-        s.spacing.icon_width = 18.0;
-        s.spacing.button_padding = Vec2::new(10.0, 6.0);
-        s.spacing.item_spacing = Vec2::new(8.0, 6.0);
-        for w in [
-            &mut s.visuals.widgets.inactive,
-            &mut s.visuals.widgets.hovered,
-            &mut s.visuals.widgets.active,
-        ] {
-            w.corner_radius = 5.into();
-        }
-    });
-}
-
-/// The one filled button on a screen: what you most likely want next.
-pub fn main_button(text: &str, fill: Color32) -> egui::Button<'static> {
-    let text = egui::RichText::new(text).size(16.0).color(DEEP);
-    egui::Button::new(text).fill(fill).corner_radius(20.0)
+/// A faint line or fill that shows on light and dark themes alike.
+fn faint(by: f32) -> Color32 {
+    th().text.gamma_multiply(by)
 }
 
 pub fn fmt_clock(secs: f64) -> String {
@@ -89,8 +30,8 @@ pub struct Melody<'a> {
     pub pos: f64,
     /// Your pitch right now.
     pub live: Option<f32>,
-    /// Shown when there are no notes.
-    pub empty: &'a str,
+    /// Write note names beside the lines.
+    pub names: bool,
 }
 
 /// The melody scrolling past a fixed line, with your voice drawn over it.
@@ -100,9 +41,9 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
     const WORDS: f32 = 34.0;
     let (resp, painter) = ui.allocate_painter(size, Sense::hover());
     let rect = resp.rect;
-    painter.rect_filled(rect, 8.0, DEEP);
+    painter.rect_filled(rect, th().corner, th().well);
     let painter = painter.with_clip_rect(rect);
-    let weak = ui.visuals().weak_text_color();
+    let weak = th().weak;
     let small = egui::FontId::proportional(13.0);
     let (t0, t1) = (m.pos - BEFORE, m.pos + AFTER);
     let x_of = |t: f64| rect.left() + ((t - t0) / (t1 - t0)) as f32 * rect.width();
@@ -117,30 +58,18 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
     for n in lo..=hi {
         if matches!(n.rem_euclid(12), 0 | 7) {
             let y = y_of(n as f32);
-            painter.hline(
-                rect.x_range(),
-                y,
-                Stroke::new(1.0, Color32::from_white_alpha(3)),
-            );
-            painter.text(
-                Pos2::new(rect.left() + 8.0, y),
-                egui::Align2::LEFT_BOTTOM,
-                note_name(n),
-                small.clone(),
-                weak.gamma_multiply(0.7),
-            );
+            painter.hline(rect.x_range(), y, Stroke::new(1.0, faint(0.012)));
+            if m.names {
+                painter.text(
+                    Pos2::new(rect.left() + 8.0, y),
+                    egui::Align2::LEFT_BOTTOM,
+                    note_name(n),
+                    small.clone(),
+                    weak.gamma_multiply(0.7),
+                );
+            }
         }
     }
-    if m.notes.is_empty() {
-        painter.text(
-            rect.center_top() + Vec2::new(0.0, 14.0),
-            egui::Align2::CENTER_TOP,
-            m.empty,
-            egui::FontId::proportional(15.0),
-            weak,
-        );
-    }
-
     let half = (step * 0.55).clamp(4.0, 9.0);
     let from = m.notes.partition_point(|n| n.end < t0);
     for n in m.notes[from..].iter().take_while(|n| n.start < t1) {
@@ -151,11 +80,12 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
         );
         let now = n.start <= m.pos && m.pos < n.end;
         let fill = if now {
-            SONG
+            th().song
         } else {
-            SONG.gamma_multiply(if n.end < m.pos { 0.35 } else { 0.65 })
+            th().song
+                .gamma_multiply(if n.end < m.pos { 0.35 } else { 0.65 })
         };
-        painter.rect_filled(bar, half, fill);
+        painter.rect_filled(bar, 2.0, fill);
     }
 
     // Words, each at the moment it is sung.
@@ -163,10 +93,9 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
     let mut free = f32::MIN;
     for w in m.words.iter().filter(|w| w.end > t0 - 1.0 && w.start < t1) {
         let color = if w.start <= m.pos && m.pos < w.end {
-            SONG
+            th().song
         } else {
-            ui.visuals()
-                .text_color()
+            th().text
                 .gamma_multiply(if w.end <= m.pos { 0.5 } else { 0.9 })
         };
         let g = painter.layout_no_wrap(w.text.clone(), lyric_font(18.0), color);
@@ -176,11 +105,7 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
     }
 
     let px = x_of(m.pos);
-    painter.vline(
-        px,
-        rect.y_range(),
-        Stroke::new(1.5, Color32::from_white_alpha(90)),
-    );
+    painter.vline(px, rect.y_range(), Stroke::new(1.5, faint(0.353)));
 
     // Draw your voice in the octave nearest the tune.
     let place = |t: f64, p: f32| -> f32 {
@@ -194,21 +119,21 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
         let at = Pos2::new(x_of(t), y_of(place(t, p)));
         if let Some((lt, lp)) = last {
             if t - lt < 0.09 && (lp.y - at.y).abs() < step * 7.0 {
-                painter.line_segment([lp, at], Stroke::new(4.0, YOU));
+                painter.line_segment([lp, at], Stroke::new(4.0, th().you));
             }
         }
         last = Some((t, at));
     }
     if let Some(p) = m.live {
         let at = Pos2::new(px, y_of(place(m.pos, p)));
-        painter.circle_filled(at, 8.0, YOU);
+        painter.circle_filled(at, 8.0, th().you);
         let hint = match take::note_at(m.notes, m.pos, 0.05) {
             Some(n) => {
                 let target = (n.midi + m.key) as f32;
                 match take::fold(p, target) - target {
-                    d if d > 0.7 => "a little high",
-                    d if d < -0.7 => "a little low",
-                    _ => "on the note",
+                    d if d > 0.7 => "high",
+                    d if d < -0.7 => "low",
+                    _ => "in tune",
                 }
             }
             None => "",
@@ -219,7 +144,7 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
             egui::Align2::RIGHT_TOP,
             label,
             egui::FontId::proportional(20.0),
-            YOU,
+            th().you,
         );
     }
 }
@@ -238,7 +163,7 @@ pub fn waveform(
     let width = ui.available_width();
     let (resp, painter) = ui.allocate_painter(Vec2::new(width, height), Sense::click_and_drag());
     let rect = resp.rect;
-    painter.rect_filled(rect, 8.0, ui.visuals().extreme_bg_color);
+    painter.rect_filled(rect, th().corner, th().well);
     if peaks.is_empty() || duration <= 0.0 {
         return None;
     }
@@ -246,11 +171,11 @@ pub fn waveform(
 
     for (i, &(s, e)) in spans.iter().enumerate() {
         let fill = if Some(i) == selected {
-            SELECT.gamma_multiply(0.35)
+            th().select.gamma_multiply(0.35)
         } else if i % 2 == 0 {
-            Color32::from_white_alpha(10)
+            faint(0.039)
         } else {
-            Color32::from_white_alpha(4)
+            faint(0.016)
         };
         let r = Rect::from_x_y_ranges(x_of(s)..=x_of(e), rect.y_range());
         painter.rect_filled(r, 0.0, fill);
@@ -259,7 +184,7 @@ pub fn waveform(
     let mid = rect.center().y;
     let half = rect.height() * 0.45;
     let cols = rect.width().max(1.0) as usize;
-    let color = ui.visuals().text_color().gamma_multiply(0.6);
+    let color = th().text.gamma_multiply(0.6);
     for c in 0..cols {
         let b = c * peaks.len() / cols;
         let (lo, hi) = peaks[b.min(peaks.len() - 1)];
@@ -273,7 +198,7 @@ pub fn waveform(
     let px = x_of(playhead_secs);
     painter.line_segment(
         [Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())],
-        Stroke::new(2.0, ACCENT),
+        Stroke::new(2.0, th().song),
     );
 
     if resp.clicked() || resp.dragged() {
@@ -289,7 +214,7 @@ pub fn waveform(
 pub fn pitch_plot(ui: &mut Ui, reference: &[Option<f32>], user: &[Option<f32>], size: Vec2) {
     let (resp, painter) = ui.allocate_painter(size, Sense::hover());
     let rect = resp.rect;
-    painter.rect_filled(rect, 8.0, ui.visuals().extreme_bg_color);
+    painter.rect_filled(rect, th().corner, th().well);
     let all: Vec<f32> = reference.iter().chain(user).flatten().copied().collect();
     if all.is_empty() {
         return;
@@ -304,7 +229,7 @@ pub fn pitch_plot(ui: &mut Ui, reference: &[Option<f32>], user: &[Option<f32>], 
         let y = y_of(c);
         painter.line_segment(
             [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
-            Stroke::new(1.0, Color32::from_white_alpha(20)),
+            Stroke::new(1.0, faint(0.078)),
         );
         c += 12.0;
     }
@@ -325,8 +250,8 @@ pub fn pitch_plot(ui: &mut Ui, reference: &[Option<f32>], user: &[Option<f32>], 
             }
         }
     };
-    draw(reference, SONG, 5.0);
-    draw(user, YOU, 3.0);
+    draw(reference, th().song, 5.0);
+    draw(user, th().you, 3.0);
 }
 
 pub fn fmt_time(secs: f64) -> String {
@@ -353,7 +278,7 @@ pub struct Lane<'a> {
 pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) {
     let (resp, painter) = ui.allocate_painter(size, Sense::hover());
     let rect = resp.rect;
-    painter.rect_filled(rect, 8.0, ui.visuals().extreme_bg_color);
+    painter.rect_filled(rect, th().corner, th().well);
     if l.words.is_empty() || l.end <= l.start {
         return;
     }
@@ -362,8 +287,8 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) {
     let lead = ((l.end - l.start) * 0.22).clamp(0.6, 2.0);
     let (t0, t1) = (l.start - lead, l.end);
     let x_of = |t: f64| rect.left() + ((t - t0) / (t1 - t0)) as f32 * rect.width();
-    let text = ui.visuals().text_color();
-    let weak = ui.visuals().weak_text_color();
+    let text = th().text;
+    let weak = th().weak;
     let small = egui::FontId::proportional(12.0);
     let word_font = lyric_font(20.0);
     let (tick_y, word_y) = (rect.bottom() - 34.0, rect.bottom() - 16.0);
@@ -385,7 +310,7 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) {
         let now = l.playhead.is_some_and(|p| p >= w.start && p < w.end);
         let past = l.playhead.is_some_and(|p| p >= w.end);
         let color = if now {
-            ACCENT
+            th().song
         } else if past {
             weak
         } else {
@@ -411,7 +336,7 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) {
         } else {
             color.gamma_multiply(0.3)
         };
-        painter.rect_filled(bar, 5.0, fill);
+        painter.rect_filled(bar, 2.0, fill);
         if let (Some(n), false) = (w.note, l.flat) {
             painter.text(
                 Pos2::new(x, y - 6.0),
@@ -427,10 +352,10 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) {
         let x = x_of(l.start);
         let on = l.playhead.is_some_and(|p| p >= l.start);
         let label = if on { "Now" } else { "Sing here" };
-        let g = painter.layout_no_wrap(label.into(), word_font, ACCENT);
+        let g = painter.layout_no_wrap(label.into(), word_font, th().song);
         let y = rect.top() + 3.0;
-        painter.galley(Pos2::new(x - g.size().x - 12.0, y), g, ACCENT);
-        let s = Stroke::new(2.0, ACCENT);
+        painter.galley(Pos2::new(x - g.size().x - 12.0, y), g, th().song);
+        let s = Stroke::new(2.0, th().song);
         painter.line_segment([Pos2::new(x, y + 2.0), Pos2::new(x, tick_y)], s);
         painter.line_segment(
             [Pos2::new(x - 9.0, y + 9.0), Pos2::new(x - 2.0, y + 9.0)],
@@ -449,7 +374,132 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) {
         let x = x_of(p);
         painter.line_segment(
             [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-            Stroke::new(2.0, SELECT),
+            Stroke::new(2.0, th().lit),
         );
+    }
+}
+
+/// Background of a list row: striped, hovered or selected.
+pub fn row_back(ui: &Ui, rect: Rect, i: usize, on: bool, hover: bool) {
+    let fill = if on {
+        th().select
+    } else if hover {
+        faint(0.08)
+    } else if i % 2 == 1 {
+        faint(0.025)
+    } else {
+        return;
+    };
+    ui.painter().rect_filled(rect, 0.0, fill);
+}
+
+/// A clickable list row: a name, and details at the right.
+pub fn row(ui: &mut Ui, name: &str, details: &str, on: bool) -> egui::Response {
+    let t = th();
+    let size = Vec2::new(ui.available_width(), ui.spacing().interact_size.y + 2.0);
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    let kind = egui::WidgetType::SelectableLabel;
+    r.widget_info(|| egui::WidgetInfo::selected(kind, true, on, name));
+    row_back(ui, rect, 0, on, r.hovered() || r.has_focus());
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let p = ui
+        .painter()
+        .with_clip_rect(rect.shrink2(Vec2::new(8.0, 0.0)));
+    let end = p.text(
+        rect.right_center() - Vec2::new(8.0, 0.0),
+        egui::Align2::RIGHT_CENTER,
+        details,
+        font.clone(),
+        t.weak,
+    );
+    let name_area = rect.with_max_x(end.left() - 12.0);
+    ui.painter().with_clip_rect(name_area).text(
+        rect.left_center() + Vec2::new(8.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        name,
+        font,
+        t.text,
+    );
+    r
+}
+
+/// A level meter made of segments.
+pub fn meter(ui: &mut Ui, level: f32, size: Vec2) {
+    let t = th();
+    let (r, p) = ui.allocate_painter(size, Sense::hover());
+    p.rect_filled(r.rect, t.corner, t.well);
+    let area = r.rect.shrink(2.0);
+    let n = (area.width() / 5.0) as usize;
+    let lit = (level.clamp(0.0, 1.0) * n as f32).round() as usize;
+    for i in 0..n {
+        let seg = Rect::from_min_size(
+            area.min + Vec2::new(i as f32 * 5.0, 0.0),
+            Vec2::new(4.0, area.height()),
+        );
+        let c = match i {
+            i if i >= lit => faint(0.08),
+            i if i * 10 > n * 9 => t.miss,
+            _ => t.you,
+        };
+        p.rect_filled(seg, 0.0, c);
+    }
+}
+
+/// The line being sung. Each word fills from left to right for as long as it
+/// is held.
+pub fn sung_line(ui: &mut Ui, words: &[&WordTick], pos: f64, size: f32) {
+    let t = th();
+    let font = lyric_font(size);
+    let gap = size * 0.28;
+    let galleys: Vec<_> = words
+        .iter()
+        .map(|w| {
+            let lay = |c| ui.painter().layout_no_wrap(w.text.clone(), font.clone(), c);
+            (lay(t.text), lay(t.song))
+        })
+        .collect();
+    // Break into rows that fit, then centre each row.
+    let width = ui.available_width();
+    let mut rows: Vec<(f32, Vec<usize>)> = vec![(0.0, Vec::new())];
+    for (i, (g, _)) in galleys.iter().enumerate() {
+        let w = g.size().x;
+        let row = rows.last_mut().unwrap();
+        if !row.1.is_empty() && row.0 + gap + w > width {
+            rows.push((w, vec![i]));
+        } else {
+            row.0 += w + if row.1.is_empty() { 0.0 } else { gap };
+            row.1.push(i);
+        }
+    }
+    let height = galleys.iter().map(|g| g.0.size().y).fold(size, f32::max);
+    let area = Vec2::new(width, height * rows.len() as f32);
+    let (rect, r) = ui.allocate_exact_size(area, Sense::hover());
+    r.widget_info(|| {
+        let text: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text.join(" "))
+    });
+    let p = ui.painter();
+    for (k, (w, row)) in rows.iter().enumerate() {
+        let mut x = rect.center().x - w * 0.5;
+        let y = rect.top() + k as f32 * height;
+        for &i in row {
+            let (plain, sung) = &galleys[i];
+            let at = Pos2::new(x, y);
+            let (a, b) = (words[i].start, words[i].end);
+            let done = ((pos - a) / (b - a).max(0.05)).clamp(0.0, 1.0) as f32;
+            let edge = x + plain.size().x * done;
+            let part =
+                |x0: f32, x1: f32| Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x1, y + height));
+            let clip = ui.clip_rect();
+            if done < 1.0 {
+                p.with_clip_rect(part(edge, x + plain.size().x + 2.0).intersect(clip))
+                    .galley(at, plain.clone(), t.text);
+            }
+            if done > 0.0 {
+                p.with_clip_rect(part(x - 2.0, edge).intersect(clip))
+                    .galley(at, sung.clone(), t.song);
+            }
+            x += plain.size().x + gap;
+        }
     }
 }

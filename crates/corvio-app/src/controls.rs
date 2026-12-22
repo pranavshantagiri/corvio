@@ -1,0 +1,302 @@
+//! Buttons, switches and panels. Every control is drawn here, so they share
+//! one height, one padding and one way of being pressed.
+
+use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, Widget};
+
+use crate::theme::{on, shade, th};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Icon {
+    Play,
+    Pause,
+    Stop,
+    Record,
+    Back,
+    Next,
+    Close,
+}
+
+/// A push button. `on` makes it a switch that stays pressed and lights up.
+pub struct Key {
+    text: String,
+    icon: Option<Icon>,
+    on: Option<bool>,
+    fill: Option<Color32>,
+    min: Vec2,
+}
+
+impl Key {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            icon: None,
+            on: None,
+            fill: None,
+            min: Vec2::ZERO,
+        }
+    }
+
+    /// A symbol instead of words. `name` is for screen readers and the tip.
+    pub fn icon(icon: Icon, name: &str) -> Self {
+        Self {
+            icon: Some(icon),
+            ..Self::new(name)
+        }
+    }
+
+    pub fn on(mut self, on: bool) -> Self {
+        self.on = Some(on);
+        self
+    }
+
+    pub fn fill(mut self, c: Color32) -> Self {
+        self.fill = Some(c);
+        self
+    }
+
+    pub fn min_size(mut self, v: Vec2) -> Self {
+        self.min = v;
+        self
+    }
+}
+
+impl Widget for Key {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let t = th();
+        let lit = self.on == Some(true);
+        let face = self.fill.unwrap_or(t.key);
+        let ink = match (self.fill, lit) {
+            (Some(f), _) => on(f),
+            (None, true) => t.lit,
+            (None, false) => t.text,
+        };
+        let height = ui.spacing().interact_size.y;
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let galley = self
+            .icon
+            .is_none()
+            .then(|| ui.painter().layout_no_wrap(self.text.clone(), font, ink));
+        let wide = galley.as_ref().map_or(height + 6.0, |g| {
+            g.size().x + 2.0 * ui.spacing().button_padding.x
+        });
+        let size = Vec2::new(wide, height).max(self.min);
+        let (rect, mut r) = ui.allocate_exact_size(size.round(), Sense::click());
+        let kind = egui::WidgetType::Button;
+        r.widget_info(|| match self.on {
+            Some(on) => egui::WidgetInfo::selected(kind, ui.is_enabled(), on, &self.text),
+            None => egui::WidgetInfo::labeled(kind, ui.is_enabled(), &self.text),
+        });
+        if ui.is_rect_visible(rect) {
+            let down = lit || r.is_pointer_button_down_on();
+            let face = if r.hovered() && !down {
+                shade(face, 0.07)
+            } else {
+                face
+            };
+            raised(ui, rect, face, down);
+            if let Some(on) = self.on {
+                // A lamp along the bottom edge.
+                let x = rect.left() + 5.0..=rect.right() - 5.0;
+                let c = if on { t.lit } else { shade(face, -0.35) };
+                ui.painter()
+                    .hline(x, rect.bottom() - 3.0, Stroke::new(2.0, c));
+            }
+            // The label moves with the face.
+            let c = rect.center() + Vec2::new(0.0, if down { 1.0 } else { 0.0 });
+            let c = if self.on.is_some() {
+                c - Vec2::new(0.0, 1.0)
+            } else {
+                c
+            };
+            match (galley, self.icon) {
+                (Some(g), _) => {
+                    let at = c - g.size() * 0.5;
+                    ui.painter().galley(at, g, ink);
+                }
+                (None, Some(i)) => symbol(ui, i, c, (size.y * 0.42).round(), ink),
+                _ => {}
+            }
+            if r.has_focus() {
+                let s = Stroke::new(1.0, t.lit);
+                ui.painter()
+                    .rect_stroke(rect.shrink(2.0), t.corner, s, egui::StrokeKind::Inside);
+            }
+        }
+        if self.icon.is_some() {
+            r = r.on_hover_text(self.text);
+        }
+        r
+    }
+}
+
+fn raised(ui: &Ui, rect: Rect, face: Color32, down: bool) {
+    let t = th();
+    let p = ui.painter();
+    p.rect_filled(rect, t.corner, t.edge);
+    let inner = rect.shrink(1.0);
+    let face = if down { shade(face, -0.28) } else { face };
+    p.rect_filled(inner, t.corner.saturating_sub(1), face);
+    if !t.bevel {
+        return;
+    }
+    let inset = t.corner as f32 * 0.5;
+    let x = inner.left() + inset..=inner.right() - inset;
+    if t.corner <= 4 {
+        // Light falls from above; a pressed key is lit the other way round.
+        let (top, bottom) = if down { (-0.12, 0.03) } else { (0.09, -0.10) };
+        let body = inner.shrink(1.0);
+        let mut m = egui::Mesh::default();
+        for (y, by) in [(body.top(), top), (body.bottom(), bottom)] {
+            m.colored_vertex(Pos2::new(body.left(), y), shade(face, by));
+            m.colored_vertex(Pos2::new(body.right(), y), shade(face, by));
+        }
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(1, 2, 3);
+        p.add(m);
+    }
+    let rim = if down { -0.45 } else { 0.24 };
+    p.hline(x, inner.top() + 0.5, Stroke::new(1.0, shade(face, rim)));
+}
+
+fn symbol(ui: &Ui, icon: Icon, c: Pos2, size: f32, ink: Color32) {
+    let p = ui.painter();
+    let h = size * 0.5;
+    let tri = |x: f32, dir: f32| {
+        egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(x - h * 0.8 * dir, c.y - h),
+                Pos2::new(x + h * 0.9 * dir, c.y),
+                Pos2::new(x - h * 0.8 * dir, c.y + h),
+            ],
+            ink,
+            Stroke::NONE,
+        )
+    };
+    let bar = |x: f32, w: f32| {
+        let r = Rect::from_center_size(Pos2::new(x, c.y), Vec2::new(w, size));
+        p.rect_filled(r, 0.0, ink);
+    };
+    match icon {
+        Icon::Play => {
+            p.add(tri(c.x, 1.0));
+        }
+        Icon::Pause => {
+            bar(c.x - h * 0.55, h * 0.65);
+            bar(c.x + h * 0.55, h * 0.65);
+        }
+        Icon::Stop => bar(c.x, size),
+        Icon::Record => {
+            p.circle_filled(c, h, ink);
+        }
+        Icon::Back => {
+            bar(c.x - h, h * 0.4);
+            p.add(tri(c.x + h * 0.15, -1.0));
+        }
+        Icon::Next => {
+            p.add(tri(c.x - h * 0.15, 1.0));
+            bar(c.x + h, h * 0.4);
+        }
+        Icon::Close => {
+            let d = h * 0.7;
+            for s in [1.0, -1.0] {
+                p.line_segment(
+                    [c + Vec2::new(-d, -d * s), c + Vec2::new(d, d * s)],
+                    Stroke::new(1.5, ink),
+                );
+            }
+        }
+    }
+}
+
+/// Short names for the common controls.
+pub trait Controls {
+    fn key(&mut self, text: impl Into<String>) -> Response;
+    /// One of several choices; the chosen one stays pressed.
+    fn pick<T: PartialEq>(&mut self, value: &mut T, this: T, text: impl Into<String>) -> Response;
+    /// On or off.
+    fn switch(&mut self, value: &mut bool, text: impl Into<String>) -> Response;
+}
+
+impl Controls for Ui {
+    fn key(&mut self, text: impl Into<String>) -> Response {
+        self.add(Key::new(text))
+    }
+
+    fn pick<T: PartialEq>(&mut self, value: &mut T, this: T, text: impl Into<String>) -> Response {
+        let mut r = self.add(Key::new(text).on(*value == this));
+        if r.clicked() && *value != this {
+            *value = this;
+            r.mark_changed();
+        }
+        r
+    }
+
+    fn switch(&mut self, value: &mut bool, text: impl Into<String>) -> Response {
+        let mut r = self.add(Key::new(text).on(*value));
+        if r.clicked() {
+            *value = !*value;
+            r.mark_changed();
+        }
+        r
+    }
+}
+
+/// A titled panel with an edge. `right` draws at the right end of the title.
+pub fn section<R>(
+    ui: &mut Ui,
+    title: &str,
+    right: impl FnOnce(&mut Ui),
+    body: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let t = th();
+    egui::Frame::new()
+        .fill(t.panel)
+        .stroke(Stroke::new(1.0, t.edge))
+        .corner_radius(t.corner)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let size = Vec2::new(ui.available_width(), 24.0);
+            let (bar, _) = ui.allocate_exact_size(size, Sense::hover());
+            let p = ui.painter();
+            if t.bevel {
+                let x = bar.left() + 2.0..=bar.right() - 2.0;
+                p.hline(x, bar.top() + 0.5, Stroke::new(1.0, shade(t.panel, 0.1)));
+            }
+            p.hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, t.edge));
+            p.text(
+                bar.left_center() + Vec2::new(8.0, 0.0),
+                Align2::LEFT_CENTER,
+                title,
+                FontId::proportional(12.0),
+                t.weak,
+            );
+            let mut r = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(bar.shrink2(Vec2::new(4.0, 2.0)))
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            r.spacing_mut().interact_size.y = 18.0;
+            right(&mut r);
+            ui.reset_style();
+            egui::Frame::new()
+                .inner_margin(8.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    body(ui)
+                })
+                .inner
+        })
+        .inner
+}
+
+/// A sunken display.
+pub fn well<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
+    let t = th();
+    egui::Frame::new()
+        .fill(t.well)
+        .stroke(Stroke::new(1.0, t.edge))
+        .corner_radius(t.corner)
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, body)
+        .inner
+}

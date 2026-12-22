@@ -15,7 +15,7 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 
 ## Map
 - `crates/corvio-core`: no UI. `audio/` engine, decode, mic; `dsp/`; `lyrics/`; `practice/` session (state machine), coach (ticks, notes, rhythm), score, take (sing-along: melody, live pitch, line scores, mix); `library.rs` scan and search; `store.rs` SQLite.
-- `crates/corvio-app`: `app.rs` (state, library, words, review; long: grep for `fn`), `app/sing.rs` (the Sing screen: listen, sing along, learn), `practice.rs` (session to devices), `widgets.rs`, `mascot.rs` (the crow, see `docs/MASCOT.md`).
+- `crates/corvio-app`: `app.rs` (state, library, words, review; long: grep for `fn`), `app/sing.rs` (singing logic), `app/screen.rs` (what the Sing screen draws), `app/options.rs` (settings screen), `settings.rs` (every setting: add one there and in `fields()`), `theme.rs` (colours, theme files), `controls.rs` (`Key` buttons, `section` panels), `fonts.rs`, `practice.rs` (session to devices), `widgets.rs` (lanes, waveform, lists), `mascot.rs`.
 
 ## Commands
 - Test the core (seconds once built): `cargo test --offline -p corvio-core 2>&1 | grep -E "^error|panicked|test result"`
@@ -24,7 +24,7 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 - The same on 79 real songs (15 s, needs `python tools/get_jamendo.py` once): `cargo run --offline -q -p corvio-core --example word_check -- bench/jamendo`
 - Icon: `python tools/make_icon.py`
 - Without a window: `cargo run --offline -q -p corvio-core --example coach_check -- "demo/Corvio Demo - Line by Line.wav"`
-- Test the GUI on a copy of the exe with a `CorvioData` folder beside it, so the user's library is untouched.
+- Test the GUI on a copy of the exe with a `CorvioData` folder beside it, so the user's library is untouched. Without that folder it opens the real one. A covered window does not repaint, so test one at a time.
 - Run the app without devices: set `CORVIO_TEST_MIC` to a WAV; it becomes the microphone and playback is silent. `python demo/make_demo.py vocal.wav` writes a matching voice.
-- Colours mean something: `widgets::SONG` yellow is the song, `widgets::YOU` teal is the singer.
+- Colours come from `th()` only, never written into a screen. `th().song` is the song, `th().you` is the singer.
 - Audio devices may be unavailable in agent sessions. Say so; don't claim live audio was tested.

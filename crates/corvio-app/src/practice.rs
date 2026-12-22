@@ -50,6 +50,9 @@ pub struct Practice {
     pub mic_silent: bool,
     /// Semitones the playback is transposed by (the reference melody moves too).
     pub transpose: f32,
+    /// Seconds the singer hears and is heard late, beyond what the sound
+    /// device reports.
+    pub delay: f64,
     /// Song time where the backing of the current recording starts.
     backing_start: Option<f64>,
 }
@@ -78,6 +81,7 @@ impl Practice {
             live,
             mic_silent: false,
             transpose: 0.0,
+            delay: 0.0,
             backing_start: None,
         };
         let first = p.session.start();
@@ -215,7 +219,12 @@ impl Practice {
                 let user_sr = self.recorder.sample_rate();
                 let transpose = self.transpose;
                 let (focus, speed) = (self.session.focus(), self.session.speed());
-                let lead = self.backing_start.map_or(0.0, |b| (start - b) / speed);
+                // The backing is heard late, so an exact singer is recorded
+                // late by as much.
+                let late = engine.status().delay() + self.delay;
+                let lead = self
+                    .backing_start
+                    .map_or(0.0, |b| (start - b) / speed + late);
                 let words = words.to_vec();
                 std::thread::spawn(move || {
                     let score = if focus == Focus::Melody || words.is_empty() {

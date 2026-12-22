@@ -4,6 +4,17 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### New look, settings, and a song header
+- **What:** black panels with title bars, raised buttons with a lamp on switches, and one set of sizes. A song header with cover art and file details. A settings screen with eight pages. Four themes: Black, Lavender, Dusk, Cream.
+- **Why:** the owner rejected the soft blue look and the wordy screens, then asked for a technical design with extensive control, themes, and a way to remove the mascot.
+- **Also:** Crovious appears only on the start screen, as a still face with a text box. All his movement was taken out; the owner put animation off. Words now fill from left to right for as long as they are held. Files can be dropped on the window.
+- **How:** every colour is read from the theme, and every setting is one row in the database, so adding one takes two lines. Letters are centred from the font's own measurements, so any chosen font sits right.
+- **Went wrong:** Cream failed the readability test and was darkened. Song details were hard to read over a pale cover, so the cover is dimmed more.
+- **Went wrong:** two test copies ran without their own data folder and wrote three rows into the owner's real library: a demo song, the last song, and a theme. They were removed, and every table was compared with the state before. The test script now refuses to start without that folder.
+- **Checked:** 71 tests. Every screen looked at, all four themes used, settings kept after a restart, mascot off, one full take with a recorded voice instead of a microphone.
+- **Processor:** 32% of one core while playing, against 25% for the first alpha. The alpha was a release build and this was not, so they can't be compared yet.
+- **Not tested:** a real microphone and headphones, a small window, 150% and 200% scaling.
+
 ### Shortened the score messages
 - **What:** scores say "Late", "No voice heard" or "Off the melody" instead of giving advice.
 - **Why:** the owner asked for labels only.

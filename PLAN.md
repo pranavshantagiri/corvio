@@ -10,33 +10,38 @@ Phases run one after another. A phase is finished when its check passes. Design 
 ## Phase 1: Look (design 1, 2, 3, 7)
 
 ### 1.1 Black theme
-- [ ] Theme values in one place; Black by default, Dusk as an option in View
-- [ ] Panels with title bar, edge and sunken body
-- [ ] One type scale and spacing scale on every screen
+- [x] Theme values in one place; Black by default; Lavender, Dusk and Cream as options
+- [x] Panels with title bar, edge and sunken body
+- [x] One type scale and spacing scale on every screen
 ### 1.2 Buttons
 - [x] Centre labels by capital height
 - [x] Top bar: one size, one gap, menus first, then screens
-- [ ] Two heights, bevel, pressed state, lit state for switches
-- [ ] Drawn symbols for playback
+- [x] Two heights, bevel, pressed state, lamp on switches
+- [x] Drawn symbols for playback
 ### 1.3 Words and crow
-- [ ] Remove descriptions, slogans and encouragement everywhere
-- [ ] Rename the crow Crovious; remove him from all screens but the start
-- [ ] Start screen: his face top right with a text box that stays closed once closed
+- [x] Remove descriptions, slogans and encouragement everywhere
+- [x] Rename the crow Crovious; remove him from all screens but the start
+- [x] Start screen: his face top right with a text box that stays closed once closed
 - [x] Record logo as window, taskbar and file icon
-- [ ] Crovious's parts, face first ([docs/CROW_PARTS.md](docs/CROW_PARTS.md)); waiting for the images
-- [ ] Joints, poses and swaps for the parts
+- [x] A setting to remove him
 ### 1.4 Song header
-- [ ] Read cover art from tags and folder, in the background, with a cache
-- [ ] Header with cover, blurred backdrop, title, artist, album
-- [ ] Lyrics panel under it, with the current line marked
+- [x] Read cover art from tags and folder, in the background
+- [x] Header with cover, blurred backdrop, title, artist, file details
+- [x] Lyrics panel under it, with the current line marked
+### 1.5 Settings
+- [x] Every colour, corners, bevel, fonts, text sizes, spacing
+- [x] Start screen, playback, singing, lyrics, library, frame rates
+- [x] Themes as text files that can be shared
+- [ ] Choose shortcut keys
 
 **Check:** screenshots of every screen beside the first version; every label centred to within 1 px.
 
 ## Phase 2: Words in time (design 5)
 
 ### 2.1 Clock
-- [ ] Report the position being heard: subtract unplayed audio and output delay
-- [ ] One delay setting for Bluetooth, set by tapping along to a click
+- [x] Report the position being heard: subtract unplayed audio and output delay
+- [x] A headphone delay setting
+- [ ] Find that delay by tapping along to a click
 ### 2.2 Measuring
 - [x] `word_check`: compare guesses with known word times
 - [x] Benchmark on 79 JamendoLyrics songs: typical error 0.23 s, held words 0.61 s
@@ -48,7 +53,7 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [ ] Confidence per word
 ### 2.4 Held words
 - [ ] Store start, vowel and release for each word
-- [ ] Highlight sweeps for as long as the word is held
+- [x] Highlight sweeps for as long as the word is held
 - [ ] Long and multi-note words drawn as connected bars; gaps shown
 ### 2.5 Corrections
 - [ ] Drag a word's start or end; tap words at half speed; save both
@@ -107,6 +112,10 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [ ] Sync protocol: leader, followers, drift correction; test on two PCs
 - [ ] Phone as remote and lyric screen
 - [ ] Setlist, count-in, click; a harmony part per person
+
+## Later: Crovious moving
+- [ ] His parts, face first ([docs/CROW_PARTS.md](docs/CROW_PARTS.md)); waiting for the images
+- [ ] Joints, poses and swaps for the parts
 
 ## Phase 8: Refactor and interface check (last)
 - [ ] Split `app.rs` by window; remove dead code and duplicate drawing code
