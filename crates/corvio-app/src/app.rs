@@ -231,6 +231,8 @@ pub struct App {
     /// The settings as they are in the database.
     saved: Settings,
     settings_page: usize,
+    crow: Option<egui::TextureHandle>,
+    talk: crate::mascot::Talk,
     /// Themes the user has saved.
     themes: Vec<(String, Theme)>,
     theme_name: String,
@@ -449,6 +451,8 @@ impl App {
             set: Settings::default(),
             saved: Settings::default(),
             settings_page: 0,
+            crow: None,
+            talk: crate::mascot::Talk::new(0, true, 12),
             themes: theme::saved(&options::themes_dir()),
             theme_name: String::new(),
             fonts_in_use: None,
@@ -463,6 +467,15 @@ impl App {
             app.saved = app.set.clone();
         }
         app.apply_look(&cc.egui_ctx);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let seed = now.map_or(0, |d| d.as_secs() as usize);
+        let first = app.set.last_song.is_empty();
+        let hour = app
+            .store
+            .as_ref()
+            .and_then(|s| s.local_hour())
+            .unwrap_or(12);
+        app.talk = crate::mascot::Talk::new(seed, first, hour);
         if app.set.start_library {
             app.tab = Tab::Library;
         }

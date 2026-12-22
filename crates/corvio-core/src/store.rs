@@ -149,6 +149,12 @@ impl Store {
         Ok(true)
     }
 
+    /// The hour on the user's clock, 0 to 23.
+    pub fn local_hour(&self) -> Option<u32> {
+        let ask = "SELECT CAST(strftime('%H','now','localtime') AS INTEGER)";
+        self.conn.query_row(ask, [], |r| r.get(0)).ok()
+    }
+
     fn init(conn: Connection) -> Result<Self> {
         // The library scan writes from its own connection.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;

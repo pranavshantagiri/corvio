@@ -78,27 +78,40 @@ impl App {
     fn start_screen(&mut self, ui: &mut egui::Ui) {
         let mut open = None;
         let (mut dialog, mut demo) = (false, false);
+        let mut perch = None;
         if self.set.crovious {
+            // He sits on the edge of the panel below, so no gap.
+            let gap = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
             ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    let (r, p) = ui.allocate_painter(Vec2::splat(84.0), egui::Sense::click());
+                ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
+                    let (seat, r) =
+                        ui.allocate_exact_size(crate::mascot::size(118.0), egui::Sense::click());
                     r.widget_info(|| {
                         let on = ui.is_enabled();
                         egui::WidgetInfo::labeled(egui::WidgetType::Button, on, "Crovious")
                     });
-                    crate::mascot::face(&p, r.rect);
+                    perch = Some(seat);
                     if r.clicked() {
-                        self.set.crovious_box ^= true;
+                        // The first click brings his box back, the next ones
+                        // get another line out of him.
+                        if self.set.crovious_box {
+                            self.talk.poke();
+                        }
+                        self.set.crovious_box = true;
                     }
                     if self.set.crovious_box {
                         // The box is as wide as its words, with its tail
                         // pointing at his beak.
-                        let text = "I'm Crovious. Open a song or drop one here.";
+                        let text = self.talk.line();
                         let font = egui::TextStyle::Body.resolve(ui.style());
                         let g = ui.painter().layout_no_wrap(text.into(), font, th().text);
-                        ui.add_space(8.0);
                         let size = g.size() + Vec2::new(62.0, 22.0);
-                        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                        let right = seat.left() - 8.0;
+                        let mid = crate::mascot::beak(seat);
+                        let rect = egui::Rect::from_min_size(
+                            egui::pos2(right - size.x, mid - size.y * 0.5),
+                            size,
+                        );
                         let p = ui.painter();
                         let line = egui::Stroke::new(1.0, shade(th().key, 0.1));
                         let inside = egui::StrokeKind::Inside;
@@ -124,7 +137,7 @@ impl App {
                     }
                 });
             });
-            ui.add_space(6.0);
+            ui.spacing_mut().item_spacing.y = gap;
         }
         section(
             ui,
@@ -147,6 +160,14 @@ impl App {
                 });
             },
         );
+        if let Some(seat) = perch {
+            if self.crow.is_none() {
+                self.crow = crate::mascot::load(ui.ctx());
+            }
+            if let Some(crow) = &self.crow {
+                crate::mascot::sit(ui, seat, crow);
+            }
+        }
         ui.add_space(6.0);
         section(
             ui,

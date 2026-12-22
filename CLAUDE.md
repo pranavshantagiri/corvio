@@ -7,7 +7,7 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 ## Rules
 - Efficiency always: no locks, allocation or frees on the audio thread; heavy work off the UI thread; repaint only when something moves.
 - The core needs no AI. AI features are optional add-ons, off by default.
-- No emojis, no generic AI-looking design. The UI has labels only: no slogans, descriptions or encouragement. Default theme is black. The crow is called Crovious and appears only on the start screen.
+- No emojis, no generic AI-looking design. The UI has labels only: no slogans, descriptions or encouragement. Only Crovious jokes, in his box on the start screen (`mascot.rs`). Default theme is black. The crow is called Crovious and appears only on the start screen.
 - Never capture or download protected streams (Spotify, YouTube).
 - Never change the user's music files.
 - Log every step in `docs/LOG.md`: what, why, result, and anything that failed or was not tested. Same commit as the change. No personal details; the repository is public.
@@ -24,6 +24,7 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 - The same on 79 real songs (15 s, needs `python tools/get_jamendo.py` once): `cargo run --offline -q -p corvio-core --example word_check -- bench/jamendo`
 - Icon: `python tools/make_icon.py`
 - Without a window: `cargo run --offline -q -p corvio-core --example coach_check -- "demo/Corvio Demo - Line by Line.wav"`
+- Crovious's source shapes, joints and poses: `art/crovious`. The app uses one picture of him, `crates/corvio-app/assets/crovious.png`.
 - Test the GUI on a copy of the exe with a `CorvioData` folder beside it, so the user's library is untouched. Without that folder it opens the real one. A covered window does not repaint, so test one at a time.
 - Run the app without devices: set `CORVIO_TEST_MIC` to a WAV; it becomes the microphone and playback is silent. `python demo/make_demo.py vocal.wav` writes a matching voice.
 - Colours come from `th()` only, never written into a screen. `th().song` is the song, `th().you` is the singer.

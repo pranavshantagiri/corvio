@@ -4,6 +4,12 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Crovious got his real body and something to say
+- **What:** the owner's drawing replaces the one made in code. He grips the edge of the first panel, with his box at his beak. Clicking him gives another of 30 lines; he has a few for after midnight and complains when poked.
+- **Why:** the owner sent the finished parts and asked for cuter dialogue. He is the one exception to labels only.
+- **How:** one 46 KB picture, loaded only when the start screen is shown. All his shapes, joints and pose scripts are kept in `art/crovious` for moving him later. The scripts were read, not run.
+- **Checked:** a test that he introduces himself first and doesn't repeat himself; screenshots of five states.
+
 ### New look, settings, and a song header
 - **What:** black panels with title bars, raised buttons with a lamp on switches, and one set of sizes. A song header with cover art and file details. A settings screen with eight pages. Four themes: Black, Lavender, Dusk, Cream.
 - **Why:** the owner rejected the soft blue look and the wordy screens, then asked for a technical design with extensive control, themes, and a way to remove the mascot.

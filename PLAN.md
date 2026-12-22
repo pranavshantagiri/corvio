@@ -114,7 +114,7 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [ ] Setlist, count-in, click; a harmony part per person
 
 ## Later: Crovious moving
-- [ ] His parts, face first ([docs/CROW_PARTS.md](docs/CROW_PARTS.md)); waiting for the images
+- [x] His parts, drawn by the owner: `art/crovious`, with joints in `rig.json`
 - [ ] Joints, poses and swaps for the parts
 
 ## Phase 8: Refactor and interface check (last)
