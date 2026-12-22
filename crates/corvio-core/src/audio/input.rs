@@ -1,0 +1,149 @@
+//! Microphone capture.
+//!
+//! The input callback down-mixes to mono and pushes into a lock-free ring
+//! buffer; the practice controller drains it on the UI thread. Like the output
+//! engine, the callback never locks or allocates.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+use anyhow::{anyhow, Result};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SizedSample};
+
+pub struct Recorder {
+    _stream: Option<cpal::Stream>,
+    rx: rtrb::Consumer<f32>,
+    sample_rate: u32,
+    level: Arc<AtomicU32>,
+    /// Tells a stand-in microphone to start again.
+    cleared: Arc<AtomicU32>,
+}
+
+impl Recorder {
+    pub fn new() -> Result<Self> {
+        let host = cpal::default_host();
+        let device = host
+            .default_input_device()
+            .ok_or_else(|| anyhow!("no microphone found"))?;
+        let supported = device.default_input_config()?;
+        let format = supported.sample_format();
+        let config: cpal::StreamConfig = supported.into();
+        let sample_rate = config.sample_rate.0;
+        let channels = config.channels as usize;
+        // 60 s of headroom; the UI drains every frame so this never fills.
+        let (tx, rx) = rtrb::RingBuffer::new(sample_rate as usize * 60);
+        let level = Arc::new(AtomicU32::new(0));
+
+        let stream = match format {
+            cpal::SampleFormat::F32 => build::<f32>(&device, &config, channels, tx, level.clone())?,
+            cpal::SampleFormat::I16 => build::<i16>(&device, &config, channels, tx, level.clone())?,
+            cpal::SampleFormat::U16 => build::<u16>(&device, &config, channels, tx, level.clone())?,
+            cpal::SampleFormat::I32 => build::<i32>(&device, &config, channels, tx, level.clone())?,
+            other => return Err(anyhow!("unsupported microphone sample format {other:?}")),
+        };
+        stream.play()?;
+        Ok(Self {
+            _stream: Some(stream),
+            rx,
+            sample_rate,
+            level,
+            cleared: Default::default(),
+        })
+    }
+
+    /// A stand-in microphone that "hears" `samples` in real time, starting
+    /// over at each [`clear`](Self::clear). For testing without a device.
+    pub fn simulated(samples: Vec<f32>, sample_rate: u32) -> Self {
+        let (mut tx, rx) = rtrb::RingBuffer::new(sample_rate as usize * 60);
+        let level = Arc::new(AtomicU32::new(0));
+        let cleared = Arc::new(AtomicU32::new(0));
+        let (lv, cl) = (level.clone(), cleared.clone());
+        std::thread::spawn(move || {
+            let (mut from, mut sent, mut seen) = (std::time::Instant::now(), 0usize, 0);
+            while !tx.is_abandoned() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                if cl.load(Ordering::Relaxed) != seen {
+                    seen = cl.load(Ordering::Relaxed);
+                    (from, sent) = (std::time::Instant::now(), 0);
+                }
+                let due = (from.elapsed().as_secs_f64() * sample_rate as f64) as usize;
+                let mut peak = 0.0f32;
+                for i in sent..due {
+                    let s = samples.get(i).copied().unwrap_or(0.0);
+                    peak = peak.max(s.abs());
+                    let _ = tx.push(s);
+                }
+                sent = due;
+                lv.store(peak.to_bits(), Ordering::Relaxed);
+            }
+        });
+        Self {
+            _stream: None,
+            rx,
+            sample_rate,
+            level,
+            cleared,
+        }
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Peak level of the most recent input block (0..1).
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+
+    /// Move all captured samples into `out`.
+    pub fn drain(&mut self, out: &mut Vec<f32>) {
+        let n = self.rx.slots();
+        if n == 0 {
+            return;
+        }
+        if let Ok(chunk) = self.rx.read_chunk(n) {
+            let (a, b) = chunk.as_slices();
+            out.extend_from_slice(a);
+            out.extend_from_slice(b);
+            chunk.commit_all();
+        }
+    }
+
+    /// Discard anything captured so far.
+    pub fn clear(&mut self) {
+        self.cleared.fetch_add(1, Ordering::Relaxed);
+        let n = self.rx.slots();
+        if let Ok(chunk) = self.rx.read_chunk(n) {
+            chunk.commit_all();
+        }
+    }
+}
+
+fn build<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    channels: usize,
+    mut tx: rtrb::Producer<f32>,
+    level: Arc<AtomicU32>,
+) -> Result<cpal::Stream>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    let stream = device.build_input_stream(
+        config,
+        move |data: &[T], _| {
+            let mut peak = 0.0f32;
+            for frame in data.chunks(channels) {
+                let s = frame.iter().map(|x| x.to_sample::<f32>()).sum::<f32>() / channels as f32;
+                peak = peak.max(s.abs());
+                let _ = tx.push(s); // drop on overflow rather than block
+            }
+            level.store(peak.to_bits(), Ordering::Relaxed);
+        },
+        |e| eprintln!("microphone error: {e}"),
+        None,
+    )?;
+    Ok(stream)
+}

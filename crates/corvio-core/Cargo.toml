@@ -1,0 +1,21 @@
+[package]
+name = "corvio-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Audio engine, DSP and learning logic for Corvio (no UI)."
+
+[dependencies]
+anyhow = "1"
+thiserror = "2"
+symphonia = { version = "0.5", features = ["all"] }
+cpal = "0.15"
+rtrb = "0.3"
+rustfft = "6"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["json", "native-certs"] }
+unicode-segmentation = "1"
+
+[dev-dependencies]

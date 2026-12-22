@@ -1,0 +1,115 @@
+# Corvio plan
+
+Phases run one after another. A phase is finished when its check passes. Design and evidence: [docs/DESIGN.md](docs/DESIGN.md). Older research: [ROADMAP.md](ROADMAP.md) (R4 = section 4).
+
+## Phase 0: Alpha
+- [x] Rename, library, coach, karaoke with live pitch, takes, demo song
+- [x] Public repository and first alpha
+- [x] Test with a real person: works, design rejected, word timing off
+
+## Phase 1: Look (design 1, 2, 3, 7)
+
+### 1.1 Black theme
+- [ ] Theme values in one place; Black by default, Dusk as an option in View
+- [ ] Panels with title bar, edge and sunken body
+- [ ] One type scale and spacing scale on every screen
+### 1.2 Buttons
+- [ ] Centre labels by capital height
+- [ ] Two heights, bevel, pressed state, lit state for switches
+- [ ] Drawn symbols for playback
+### 1.3 Words and crow
+- [ ] Remove descriptions, slogans and encouragement everywhere
+- [ ] Rename the crow Crovious; remove him from all screens but the start
+- [ ] Start screen: his face top right with a text box that stays closed once closed
+- [ ] App icon and head artwork ([docs/CROW_PARTS.md](docs/CROW_PARTS.md))
+### 1.4 Song header
+- [ ] Read cover art from tags and folder, in the background, with a cache
+- [ ] Header with cover, blurred backdrop, title, artist, album
+- [ ] Lyrics panel under it, with the current line marked
+
+**Check:** screenshots of every screen beside the first version; every label centred to within 1 px.
+
+## Phase 2: Words in time (design 5)
+
+### 2.1 Clock
+- [ ] Report the position being heard: subtract unplayed audio and output delay
+- [ ] One delay setting for Bluetooth, set by tapping along to a click
+### 2.2 Measuring
+- [x] `word_check`: compare guesses with known word times
+- [ ] Benchmark on JamendoLyrics (needs a download; ask first)
+### 2.3 Word finder
+- [ ] True end of the voice in each line
+- [ ] Candidate starts: consonants, voice returning, pitch and vowel changes
+- [ ] Place all words of a line together
+- [ ] Agreement between repeated lines
+- [ ] Confidence per word
+### 2.4 Held words
+- [ ] Store start, vowel and release for each word
+- [ ] Highlight sweeps for as long as the word is held
+- [ ] Long and multi-note words drawn as connected bars; gaps shown
+### 2.5 Corrections
+- [ ] Drag a word's start or end; tap words at half speed; save both
+
+**Check:** typical error 0.10 s or less and 85% of words within 0.3 s on the benchmark, not only on the demo.
+
+## Phase 3: Learn (design 6)
+- [ ] Separate Timing and Tune exercises; remove the one-note step
+- [ ] Timing scores word start and length
+- [ ] Auto-next after a pass, with a switch
+- [ ] Slow down after three misses, speed up after a pass
+- [ ] Two lamps per line; song progress from them
+- [ ] Karaoke as its own mode; retake one line and join it to the rest
+- [ ] Choose microphone and headphones in the app
+
+**Check:** learn a whole verse without touching the mouse.
+
+## Phase 4: Separate windows (design 4)
+### 4.1 Prototype
+- [ ] Two borderless windows that move, snap and roll up; measure processor use
+- [ ] Decide: real windows, or dockable panels in one window
+### 4.2 Split
+- [ ] Shared core: one library, engine and song state for all windows
+- [ ] Start window opening Player, Learn or Band
+- [ ] Snapping to windows and screen edges; docked groups move together
+- [ ] Remember positions; bring back windows left on a missing screen
+- [ ] "Open in Learn" at the current position
+
+**Check:** all windows open and playing use no more processor than the alpha did.
+
+## Phase 5: Player (design 4, R4)
+### 5.1 Playing
+- [ ] Stream from disk instead of loading whole songs
+- [ ] Queue, next, previous, shuffle, repeat; media keys
+- [ ] Gapless, ReplayGain, 10-band EQ, crossfade
+### 5.2 Browsing
+- [ ] Library tree, cover wall, track list with sortable columns
+- [ ] Artist and album pages
+- [ ] Playlists with M3U import and export
+### 5.3 Now playing
+- [ ] Cover page: large cover, track details, synced lyrics, waveform
+- [ ] Mini player; full-screen lyrics
+- [ ] Read lyrics saved by foobar2000
+
+**Check:** a week as the only music player.
+
+## Phase 6: Words, harmony, dubbing
+- [ ] Words: fill the gap, finish the line, pronunciation
+- [ ] More lyrics sources, opt-in, after checking terms
+- [ ] Warm-up: vocal range finder that suggests a key; hold a note
+- [ ] Harmony (R11): find the key, build a part a third above or below, sing it alone and then against the lead
+- [ ] Dub: your own words over the backing; video clips; subtitles; several voices
+
+## Phase 7: Band (design 8, R9)
+- [ ] Get a working musician's answers to the open questions
+- [ ] Sync protocol: leader, followers, drift correction; test on two PCs
+- [ ] Phone as remote and lyric screen
+- [ ] Setlist, count-in, click; a harmony part per person
+
+## Phase 8: Refactor and interface check (last)
+- [ ] Split `app.rs` by window; remove dead code and duplicate drawing code
+- [ ] Measure start time, memory and processor use; fix the worst
+- [ ] Every button, menu and shortcut used once; keyboard and screen reader pass
+- [ ] Every window at 100%, 150% and 200% scaling and at its smallest size
+- [ ] Replace the demo's computer voice with a real singer's
+- [ ] Signed installer; trademark search; website with a support link
+- [ ] Version 1.0

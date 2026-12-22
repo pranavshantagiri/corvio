@@ -1,0 +1,26 @@
+# Corvio
+
+Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubbing. Windows first. The repo folder is still named `Echoline`.
+
+**Start here:** `PLAN.md` is the task list. Take the next unticked item, tick it when done. Design decisions and evidence are in `docs/DESIGN.md` (read the section a phase cites). Open `ROADMAP.md` only for the section a task cites (R4 = section 4); it is long.
+
+## Rules
+- Efficiency always: no locks, allocation or frees on the audio thread; heavy work off the UI thread; repaint only when something moves.
+- The core needs no AI. AI features are optional add-ons, off by default.
+- No emojis, no generic AI-looking design. The UI has labels only: no slogans, descriptions or encouragement. Default theme is black. The crow is called Crovious and appears only on the start screen.
+- Never capture or download protected streams (Spotify, YouTube).
+- Never change the user's music files.
+
+## Map
+- `crates/corvio-core`: no UI. `audio/` engine, decode, mic; `dsp/`; `lyrics/`; `practice/` session (state machine), coach (ticks, notes, rhythm), score, take (sing-along: melody, live pitch, line scores, mix); `library.rs` scan and search; `store.rs` SQLite.
+- `crates/corvio-app`: `app.rs` (state, library, words, review; long: grep for `fn`), `app/sing.rs` (the Sing screen: listen, sing along, learn), `practice.rs` (session to devices), `widgets.rs`, `mascot.rs` (the crow, see `docs/MASCOT.md`).
+
+## Commands
+- Test the core (seconds once built): `cargo test --offline -p corvio-core 2>&1 | grep -E "^error|panicked|test result"`
+- Build the app: `cargo build --offline`. A release build takes over 10 minutes from scratch; use it only for the user's copy.
+- Word timing accuracy: `cargo run --offline -q -p corvio-core --example word_check -- "demo/Corvio Demo - Line by Line.wav"`
+- Without a window: `cargo run --offline -q -p corvio-core --example coach_check -- "demo/Corvio Demo - Line by Line.wav"`
+- Test the GUI on a copy of the exe with a `CorvioData` folder beside it, so the user's library is untouched.
+- Run the app without devices: set `CORVIO_TEST_MIC` to a WAV; it becomes the microphone and playback is silent. `python demo/make_demo.py vocal.wav` writes a matching voice.
+- Colours mean something: `widgets::SONG` yellow is the song, `widgets::YOU` teal is the singer.
+- Audio devices may be unavailable in agent sessions. Say so; don't claim live audio was tested.

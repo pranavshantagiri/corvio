@@ -1,0 +1,445 @@
+//! Singing along to a song and hearing it back: the melody to aim at, live
+//! pitch while singing, a score per line, and the mix of voice and backing.
+
+use std::path::Path;
+
+use anyhow::Result;
+
+use crate::audio::buffer::{AudioBuffer, Track};
+use crate::dsp::wsola;
+use crate::dsp::yin::{hz_to_midi, yin, YinConfig};
+use crate::lyrics::align::RATE;
+
+/// One steady note of the song's melody.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Note {
+    pub start: f64,
+    pub end: f64,
+    pub midi: i32,
+}
+
+/// Your pitch at one moment: (seconds into the song, MIDI semitones).
+pub type Point = (f64, f32);
+
+const HOP: f64 = 0.01;
+/// How far early or late a note may be and still count.
+const TIMING_SLACK: f64 = 0.12;
+
+/// The melody of the whole song, as notes. Slow (about a second per song);
+/// run it in the background. `envelope` is `align::vocal_envelope`.
+pub fn melody(guide: &[f32], sr: u32, envelope: &[f32]) -> Vec<Note> {
+    let cfg = YinConfig {
+        fmin: 85.0,
+        fmax: 1000.0,
+        threshold: 0.3,
+        silence_db: -38.0,
+        ..YinConfig::default()
+    };
+    let track = yin(guide, sr, cfg);
+    let hop = track.hop_secs as f64;
+    let semis = track.semitones();
+    // The most common semitone nearby: rides over vibrato and stray frames.
+    let level = |i: usize| -> Option<i32> {
+        let near = &semis[i.saturating_sub(5)..(i + 6).min(semis.len())];
+        let mut v: Vec<f32> = near.iter().flatten().copied().collect();
+        if v.len() < 6 {
+            return None;
+        }
+        v.sort_by(f32::total_cmp);
+        Some(v[v.len() / 2].round() as i32)
+    };
+    let mut out: Vec<Note> = Vec::new();
+    let mut run: Option<(usize, i32)> = None;
+    for i in 0..=semis.len() {
+        let now = if i < semis.len() { level(i) } else { None };
+        if let Some((from, midi)) = run {
+            if now == Some(midi) {
+                continue;
+            }
+            if (i - from) as f64 * hop >= 0.09 {
+                out.push(Note {
+                    start: from as f64 * hop,
+                    end: i as f64 * hop,
+                    midi,
+                });
+            }
+        }
+        run = now.map(|n| (i, n));
+    }
+    keep_the_singer(&mut out, envelope);
+    out
+}
+
+/// The bass and guitar leave notes too. Keep those that sound while a voice is
+/// present and lie within reach of the range the voice mostly uses.
+fn keep_the_singer(notes: &mut Vec<Note>, envelope: &[f32]) {
+    let presence = |n: &Note| -> f32 {
+        let at = |t: f64| ((t * RATE) as usize).min(envelope.len());
+        let e = &envelope[at(n.start)..at(n.end)];
+        e.iter().sum::<f32>() / e.len().max(1) as f32
+    };
+    let mut voiced: Vec<(Note, f32)> = notes.iter().map(|n| (*n, presence(n))).collect();
+    voiced.retain(|(_, p)| *p > 0.0);
+    // Median pitch, weighted by length and by how clearly it is a voice.
+    voiced.sort_by_key(|(n, _)| n.midi);
+    let weight = |(n, p): &(Note, f32)| (n.end - n.start) * *p as f64;
+    let half = voiced.iter().map(weight).sum::<f64>() / 2.0;
+    let mut sum = 0.0;
+    let middle = voiced.iter().find(|v| {
+        sum += weight(v);
+        sum >= half
+    });
+    let Some(middle) = middle.map(|(n, _)| n.midi) else {
+        notes.clear();
+        return;
+    };
+    notes.retain(|n| presence(n) > 0.0 && (n.midi - middle).abs() <= 11);
+}
+
+/// The note sounding at `t`, or the closest one within `slack` seconds.
+pub fn note_at(notes: &[Note], t: f64, slack: f64) -> Option<Note> {
+    let i = notes.partition_point(|n| n.end < t - slack);
+    notes[i..]
+        .iter()
+        .take_while(|n| n.start <= t + slack)
+        .min_by(|a, b| {
+            let gap = |n: &Note| (n.start - t).max(t - n.end).max(0.0);
+            gap(a).total_cmp(&gap(b))
+        })
+        .copied()
+}
+
+/// Move `pitch` by whole octaves to sit closest to `target`: singing the tune
+/// an octave lower or higher is still singing the tune.
+pub fn fold(pitch: f32, target: f32) -> f32 {
+    pitch - ((pitch - target) / 12.0).round() * 12.0
+}
+
+/// Pitch of the microphone right now, from the last few hundredths of a second.
+pub struct LivePitch {
+    sr: u32,
+    tail: Vec<f32>,
+    fresh: usize,
+    pub midi: Option<f32>,
+}
+
+impl LivePitch {
+    pub fn new(sr: u32) -> Self {
+        Self {
+            sr,
+            tail: Vec::new(),
+            fresh: 0,
+            midi: None,
+        }
+    }
+
+    pub fn feed(&mut self, samples: &[f32]) {
+        let window = self.sr as usize * 6 / 100;
+        self.tail.extend_from_slice(samples);
+        let extra = self.tail.len().saturating_sub(window);
+        self.tail.drain(..extra);
+        self.fresh += samples.len();
+        if self.fresh < self.sr as usize / 70 || self.tail.len() < window {
+            return;
+        }
+        self.fresh = 0;
+        let track = yin(&self.tail, self.sr, YinConfig::default());
+        self.midi = track
+            .f0
+            .iter()
+            .rev()
+            .flatten()
+            .next()
+            .map(|&f| hz_to_midi(f));
+    }
+}
+
+/// A finished recording and how it lines up with the song.
+#[derive(Clone)]
+pub struct Take {
+    pub voice: std::sync::Arc<Vec<f32>>,
+    pub voice_sr: u32,
+    /// Song time where the backing started.
+    pub start: f64,
+    /// Song time where it stopped.
+    pub end: f64,
+    pub speed: f64,
+    /// Semitones the backing was moved by.
+    pub key: i32,
+    /// Seconds of recording before the singer heard `start`.
+    pub shift: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LineScore {
+    pub line: usize,
+    /// Share of the melody sung on the right note, 0..100.
+    pub score: f32,
+    /// Share of the melody where any note was sung, 0..100.
+    pub sung: f32,
+    /// Average semitones above (+) or below (-) the note, when near it.
+    pub lean: f32,
+}
+
+impl LineScore {
+    /// One plain sentence about what to change.
+    pub fn advice(&self) -> &'static str {
+        if self.sung < 45.0 {
+            "Much of this line was silent"
+        } else if self.score >= 80.0 {
+            "On the notes"
+        } else if self.lean > 0.35 {
+            "A little high"
+        } else if self.lean < -0.35 {
+            "A little low"
+        } else {
+            "Notes wander off the tune"
+        }
+    }
+}
+
+impl Take {
+    /// The recording's pitch over song time.
+    pub fn pitch(&self) -> Vec<Point> {
+        let t = yin(&self.voice, self.voice_sr, YinConfig::default());
+        let hop = t.hop_secs as f64;
+        t.semitones()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                // Frames are centred a little after they start.
+                let at = i as f64 * hop + 0.015 - self.shift;
+                Some((self.start + at * self.speed, p?))
+            })
+            .filter(|p| p.0 >= self.start - 0.3)
+            .collect()
+    }
+
+    /// Score each line in `spans` that the take covers completely.
+    pub fn score(&self, pitch: &[Point], notes: &[Note], spans: &[(f64, f64)]) -> Vec<LineScore> {
+        let slack = TIMING_SLACK * self.speed;
+        let mut out = Vec::new();
+        for (line, &(a, b)) in spans.iter().enumerate() {
+            if a < self.start - 0.05 || b > self.end + 0.3 {
+                continue;
+            }
+            let (mut frames, mut sung, mut hit) = (0, 0, 0.0f32);
+            let (mut lean, mut near) = (0.0f32, 0);
+            for n in notes.iter().filter(|n| n.start >= a - 0.1 && n.start < b) {
+                let target = (n.midi + self.key) as f32;
+                let mut t = n.start;
+                while t < n.end {
+                    frames += 1;
+                    t += HOP;
+                    let from = pitch.partition_point(|p| p.0 < t - slack);
+                    let best = pitch[from..]
+                        .iter()
+                        .take_while(|p| p.0 <= t + slack)
+                        .map(|p| fold(p.1, target) - target)
+                        .min_by(|x, y| x.abs().total_cmp(&y.abs()));
+                    let Some(off) = best else { continue };
+                    sung += 1;
+                    hit += (1.0 - (off.abs() - 0.6).max(0.0) / 1.2).max(0.0);
+                    if off.abs() < 3.0 {
+                        lean += off;
+                        near += 1;
+                    }
+                }
+            }
+            if frames >= 10 {
+                out.push(LineScore {
+                    line,
+                    score: 100.0 * hit / frames as f32,
+                    sung: 100.0 * sung as f32 / frames as f32,
+                    lean: lean / near.max(1) as f32,
+                });
+            }
+        }
+        out
+    }
+
+    /// Render the take in real time. `original` of the result is voice plus
+    /// `backing`; `karaoke` is the voice alone, so the player can switch
+    /// between them while playing.
+    pub fn mix(&self, backing: &AudioBuffer) -> Track {
+        let sr = backing.sample_rate;
+        let (a, b) = (
+            backing.secs_to_frame(self.start),
+            backing.secs_to_frame(self.end),
+        );
+        let ratio = 2f64.powf(self.key as f64 / 12.0);
+        let part = AudioBuffer::new(
+            sr,
+            backing.channels.iter().map(|c| c[a..b].to_vec()).collect(),
+        );
+        let part = if (self.speed - 1.0).abs() > 1e-6 || self.key != 0 {
+            wsola::stretch(&part, self.speed / ratio)
+        } else {
+            part
+        };
+        let n = (part.len() as f64 / ratio) as usize;
+
+        // Bring the voice to a steady level whatever the microphone gain is.
+        let mut loud: Vec<f32> = self.voice.iter().step_by(17).map(|x| x.abs()).collect();
+        loud.sort_by(f32::total_cmp);
+        let p98 = loud.get(loud.len() * 98 / 100).copied().unwrap_or(0.0);
+        let gain = (0.45 / p98.max(1e-4)).min(12.0);
+        let at = |x: &[f32], pos: f64| -> f32 {
+            if pos < 0.0 {
+                return 0.0;
+            }
+            let (i, f) = (pos as usize, pos.fract() as f32);
+            match (x.get(i), x.get(i + 1)) {
+                (Some(p), Some(q)) => p + (q - p) * f,
+                _ => 0.0,
+            }
+        };
+        let step = self.voice_sr as f64 / sr as f64;
+        let first = self.shift * self.voice_sr as f64;
+        let voice: Vec<f32> = (0..n)
+            .map(|i| at(&self.voice, first + i as f64 * step) * gain)
+            .collect();
+        let both = part
+            .channels
+            .iter()
+            .map(|c| {
+                (0..n)
+                    .map(|i| (at(c, i as f64 * ratio) * 0.6 + voice[i]).clamp(-1.0, 1.0))
+                    .collect()
+            })
+            .collect();
+        Track {
+            original: AudioBuffer::new(sr, both),
+            karaoke: AudioBuffer::mono(sr, voice),
+        }
+    }
+}
+
+/// Save as 16-bit WAV.
+pub fn write_wav(path: &Path, buf: &AudioBuffer) -> Result<()> {
+    let ch = buf.num_channels();
+    let bytes = (buf.len() * ch * 2) as u32;
+    let mut out = Vec::with_capacity(44 + bytes as usize);
+    out.extend(b"RIFF");
+    out.extend((36 + bytes).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend((ch as u16).to_le_bytes());
+    out.extend(buf.sample_rate.to_le_bytes());
+    out.extend((buf.sample_rate * ch as u32 * 2).to_le_bytes());
+    out.extend((ch as u16 * 2).to_le_bytes());
+    out.extend(16u16.to_le_bytes());
+    out.extend(b"data");
+    out.extend(bytes.to_le_bytes());
+    for i in 0..buf.len() {
+        for c in &buf.channels {
+            out.extend(((c[i].clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+        }
+    }
+    std::fs::write(path, out)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// Sine voice: (midi, secs) in sequence.
+    fn voice(notes: &[(f32, f64)], sr: u32) -> Vec<f32> {
+        let mut ph = 0.0f64;
+        let mut out = Vec::new();
+        for &(m, d) in notes {
+            let f = 440.0 * 2f64.powf((m as f64 - 69.0) / 12.0);
+            for _ in 0..(d * sr as f64) as usize {
+                ph += std::f64::consts::TAU * f / sr as f64;
+                out.push((ph.sin() * 0.4 + (2.0 * ph).sin() * 0.15) as f32);
+            }
+        }
+        out
+    }
+
+    fn take(v: Vec<f32>, sr: u32, shift: f64, speed: f64) -> Take {
+        Take {
+            voice: Arc::new(v),
+            voice_sr: sr,
+            start: 0.0,
+            end: 4.0,
+            speed,
+            key: 0,
+            shift,
+        }
+    }
+
+    const TUNE: [(f32, f64); 4] = [(60.0, 1.0), (64.0, 1.0), (67.0, 1.0), (62.0, 1.0)];
+    const LINES: [(f64, f64); 2] = [(0.0, 2.0), (2.0, 4.0)];
+
+    #[test]
+    fn melody_becomes_notes() {
+        let n = melody(&voice(&TUNE, 44100), 44100, &[1.0; 400]);
+        let midi: Vec<i32> = n.iter().map(|n| n.midi).collect();
+        assert_eq!(midi, [60, 64, 67, 62]);
+        assert!((n[1].start - 1.0).abs() < 0.08, "{:?}", n[1]);
+        assert_eq!(note_at(&n, 1.5, 0.0).unwrap().midi, 64);
+    }
+
+    #[test]
+    fn right_notes_score_high_in_any_octave_and_wrong_ones_low() {
+        let notes = melody(&voice(&TUNE, 44100), 44100, &[1.0; 400]);
+        let run = |t: &Take| t.score(&t.pitch(), &notes, &LINES);
+        // An octave down, with half a second recorded before the song began.
+        let mut v = vec![0.0; 24_000];
+        v.extend(voice(&TUNE.map(|(m, d)| (m - 12.0, d)), 48_000));
+        let good = run(&take(v, 48_000, 0.5, 1.0));
+        assert!(good.iter().all(|l| l.score > 90.0), "{good:?}");
+        // Second line three semitones out.
+        let mut wrong = TUNE;
+        wrong[2].0 += 3.0;
+        wrong[3].0 += 3.0;
+        let r = run(&take(voice(&wrong, 48_000), 48_000, 0.0, 1.0));
+        assert!(r[0].score > 90.0 && r[1].score < 20.0, "{r:?}");
+        // Slightly flat throughout is named as such.
+        let flat = run(&take(
+            voice(&TUNE.map(|(m, d)| (m - 1.2, d)), 48_000),
+            48_000,
+            0.0,
+            1.0,
+        ));
+        assert_eq!(flat[0].advice(), "A little low", "{flat:?}");
+        let quiet = run(&take(vec![0.0; 192_000], 48_000, 0.0, 1.0));
+        assert_eq!(quiet[0].score, 0.0);
+    }
+
+    #[test]
+    fn half_speed_take_still_lines_up() {
+        let notes = melody(&voice(&TUNE, 44100), 44100, &[1.0; 400]);
+        let t = take(
+            voice(&TUNE.map(|(m, d)| (m, d * 2.0)), 48_000),
+            48_000,
+            0.0,
+            0.5,
+        );
+        assert!(t
+            .score(&t.pitch(), &notes, &LINES)
+            .iter()
+            .all(|l| l.score > 90.0));
+        let backing = AudioBuffer::new(44100, vec![vec![0.0; 44100 * 4]; 2]);
+        let m = t.mix(&backing);
+        assert!((m.original.duration_secs() - 8.0).abs() < 0.05);
+        assert!(m.karaoke.channels[0].iter().any(|x| x.abs() > 0.3));
+    }
+
+    #[test]
+    fn live_pitch_follows_the_voice() {
+        let mut p = LivePitch::new(48_000);
+        for c in voice(&[(60.0, 0.3), (67.0, 0.3)], 48_000).chunks(800) {
+            p.feed(c);
+        }
+        assert!((p.midi.unwrap() - 67.0).abs() < 0.2);
+        for c in vec![0.0f32; 9600].chunks(800) {
+            p.feed(c);
+        }
+        assert_eq!(p.midi, None);
+    }
+}

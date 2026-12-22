@@ -1,0 +1,663 @@
+//! Local-first persistence (SQLite, one file, no server).
+//!
+//! Songs are keyed by *acoustic fingerprint*, so moving or re-encoding a file
+//! keeps its lyrics, annotations and progress.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use anyhow::Result;
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::dsp::fingerprint::{ber, from_bytes, to_bytes, MATCH_BER};
+use crate::learn::srs::{quality_from_score, review, SrsState};
+use crate::library::TrackRow;
+use crate::lyrics::{lrc, remap};
+
+pub type SongId = i64;
+
+#[derive(Debug, Clone)]
+pub struct SongRow {
+    pub id: SongId,
+    pub title: String,
+    pub artist: String,
+    pub path: String,
+    pub duration: f64,
+}
+
+pub const ANNOTATION_KINDS: [&str; 4] = ["Meaning", "Translation", "Pronunciation", "Note"];
+
+#[derive(Debug, Clone)]
+pub struct Annotation {
+    pub id: i64,
+    pub song_id: SongId,
+    pub line_index: i64,
+    pub word: Option<String>,
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LineProgress {
+    pub best_score: f32,
+    pub attempts: u32,
+    pub srs: SrsState,
+}
+
+#[derive(Debug, Clone)]
+pub struct Card {
+    pub id: i64,
+    pub song_id: Option<SongId>,
+    pub front: String,
+    pub back: String,
+    pub srs: SrsState,
+}
+
+pub struct Store {
+    conn: Connection,
+}
+
+const SCHEMA: &str = r#"
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS songs (
+    id          INTEGER PRIMARY KEY,
+    fingerprint BLOB NOT NULL,
+    title       TEXT NOT NULL DEFAULT '',
+    artist      TEXT NOT NULL DEFAULT '',
+    path        TEXT NOT NULL DEFAULT '',
+    duration    REAL NOT NULL DEFAULT 0,
+    lrc         TEXT,
+    added_at    INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+);
+CREATE TABLE IF NOT EXISTS annotations (
+    id         INTEGER PRIMARY KEY,
+    song_id    INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    line_index INTEGER NOT NULL,
+    word       TEXT,
+    kind       TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+);
+CREATE INDEX IF NOT EXISTS annotations_song ON annotations(song_id, line_index);
+CREATE TABLE IF NOT EXISTS line_progress (
+    song_id       INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    line_index    INTEGER NOT NULL,
+    best_score    REAL NOT NULL DEFAULT 0,
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    ease          REAL NOT NULL DEFAULT 2.5,
+    interval_days REAL NOT NULL DEFAULT 0,
+    reps          INTEGER NOT NULL DEFAULT 0,
+    due_at        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (song_id, line_index)
+);
+CREATE TABLE IF NOT EXISTS cards (
+    id            INTEGER PRIMARY KEY,
+    song_id       INTEGER REFERENCES songs(id) ON DELETE SET NULL,
+    front         TEXT NOT NULL,
+    back          TEXT NOT NULL,
+    ease          REAL NOT NULL DEFAULT 2.5,
+    interval_days REAL NOT NULL DEFAULT 0,
+    reps          INTEGER NOT NULL DEFAULT 0,
+    due_at        INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS tracks (
+    path     TEXT PRIMARY KEY,
+    title    TEXT NOT NULL,
+    artist   TEXT NOT NULL,
+    album    TEXT NOT NULL,
+    duration REAL NOT NULL,
+    size     INTEGER NOT NULL,
+    modified INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"#;
+
+fn srs_from(ease: f64, interval_days: f64, reps: i64, due_at: i64) -> SrsState {
+    SrsState {
+        ease,
+        interval_days,
+        reps: reps as u32,
+        due_at,
+    }
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    /// Copy a library kept under the app's old name, leaving the original
+    /// untouched. Does nothing if `new` already exists.
+    pub fn adopt(old: &Path, new: &Path) -> Result<bool> {
+        if new.exists() || !old.exists() {
+            return Ok(false);
+        }
+        if let Some(dir) = new.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // Unlike a file copy, this includes changes still in the WAL file.
+        Connection::open(old)?.execute("VACUUM INTO ?1", [new.to_string_lossy()])?;
+        Ok(true)
+    }
+
+    fn init(conn: Connection) -> Result<Self> {
+        // The library scan writes from its own connection.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self { conn })
+    }
+
+    /// Find the song with a matching fingerprint, or add it. Updates the
+    /// stored path (the file may have moved) and fills in missing tags.
+    pub fn identify_song(
+        &self,
+        fp: &[u32],
+        title: &str,
+        artist: &str,
+        path: &str,
+        duration: f64,
+    ) -> Result<SongId> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, fingerprint, duration FROM songs")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, f64>(2)?,
+            ))
+        })?;
+        let mut best: Option<(i64, f32)> = None;
+        for row in rows {
+            let (id, blob, dur) = row?;
+            // Cheap pre-filter: durations must roughly agree.
+            if (dur - duration).abs() > 5.0 {
+                continue;
+            }
+            let b = ber(fp, &from_bytes(&blob));
+            if b < MATCH_BER && best.is_none_or(|(_, x)| b < x) {
+                best = Some((id, b));
+            }
+        }
+        if let Some((id, _)) = best {
+            self.conn.execute(
+                "UPDATE songs SET path = ?2,
+                    title = CASE WHEN title = '' THEN ?3 ELSE title END,
+                    artist = CASE WHEN artist = '' THEN ?4 ELSE artist END
+                 WHERE id = ?1",
+                params![id, path, title, artist],
+            )?;
+            return Ok(id);
+        }
+        self.conn.execute(
+            "INSERT INTO songs (fingerprint, title, artist, path, duration) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![to_bytes(fp), title, artist, path, duration],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    fn song_from_row(r: &rusqlite::Row) -> rusqlite::Result<SongRow> {
+        Ok(SongRow {
+            id: r.get(0)?,
+            title: r.get(1)?,
+            artist: r.get(2)?,
+            path: r.get(3)?,
+            duration: r.get(4)?,
+        })
+    }
+
+    pub fn songs(&self) -> Result<Vec<SongRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, artist, path, duration FROM songs ORDER BY artist, title",
+        )?;
+        let rows = stmt.query_map([], Self::song_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn song(&self, id: SongId) -> Result<Option<SongRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, title, artist, path, duration FROM songs WHERE id = ?1",
+                [id],
+                Self::song_from_row,
+            )
+            .optional()?)
+    }
+
+    pub fn set_song_tags(&self, id: SongId, title: &str, artist: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE songs SET title = ?2, artist = ?3 WHERE id = ?1",
+            params![id, title, artist],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_song(&self, id: SongId) -> Result<()> {
+        self.conn.execute("DELETE FROM songs WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Save lyrics. If their lines changed, notes and progress move with the
+    /// words they belong to.
+    pub fn set_lyrics(&self, id: SongId, text: &str) -> Result<()> {
+        let old = self.lyrics(id)?.map(|t| lrc::parse(&t)).unwrap_or_default();
+        let new = lrc::parse(text);
+        let tx = self.conn.unchecked_transaction()?;
+        self.conn
+            .execute("UPDATE songs SET lrc = ?2 WHERE id = ?1", params![id, text])?;
+        let words =
+            |l: &lrc::Lyrics| -> Vec<String> { l.lines.iter().map(|x| x.text.clone()).collect() };
+        let (a, b) = (words(&old), words(&new));
+        if !a.is_empty() && !b.is_empty() && a != b {
+            self.move_lines(id, &a, &b)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn move_lines(&self, id: SongId, old: &[String], new: &[String]) -> Result<()> {
+        let old: Vec<&str> = old.iter().map(String::as_str).collect();
+        let new: Vec<&str> = new.iter().map(String::as_str).collect();
+        let map = remap::line_map(&old, &new);
+        for n in self.annotations(id)? {
+            let i = n.line_index.max(0) as usize;
+            let to = map
+                .get(i)
+                .copied()
+                .flatten()
+                .unwrap_or_else(|| remap::nearest(&map, i, new.len()));
+            self.conn.execute(
+                "UPDATE annotations SET line_index = ?2 WHERE id = ?1",
+                params![n.id, to as i64],
+            )?;
+        }
+        // Scores for a line that no longer exists mean nothing; drop them.
+        // Go through negative numbers so lines never collide on the way.
+        self.conn.execute(
+            "UPDATE line_progress SET line_index = -1 - line_index WHERE song_id = ?1",
+            [id],
+        )?;
+        for (i, to) in map.iter().enumerate() {
+            if let Some(to) = to {
+                self.conn.execute(
+                    "UPDATE line_progress SET line_index = ?3 WHERE song_id = ?1 AND line_index = ?2",
+                    params![id, -1 - i as i64, *to as i64],
+                )?;
+            }
+        }
+        self.conn.execute(
+            "DELETE FROM line_progress WHERE song_id = ?1 AND line_index < 0",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    // ---- music folders ----------------------------------------------------
+
+    pub fn folders(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path FROM folders ORDER BY path")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn add_folder(&self, path: &str) -> Result<()> {
+        self.conn
+            .execute("INSERT OR IGNORE INTO folders VALUES (?1)", [path])?;
+        Ok(())
+    }
+
+    /// Forget a folder and its tracks (files and practice data are kept).
+    pub fn remove_folder(&self, path: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM folders WHERE path = ?1", [path])?;
+        let left = self.folders()?;
+        let gone: Vec<String> = self
+            .tracks()?
+            .into_iter()
+            .map(|t| t.path)
+            .filter(|p| !left.iter().any(|f| Path::new(p).starts_with(f)))
+            .collect();
+        self.remove_tracks(&gone)
+    }
+
+    pub fn tracks(&self) -> Result<Vec<TrackRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT path, title, artist, album, duration, size, modified FROM tracks
+             ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, path COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(TrackRow {
+                path: r.get(0)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
+                album: r.get(3)?,
+                duration: r.get(4)?,
+                size: r.get(5)?,
+                modified: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn save_tracks(&self, tracks: &[TrackRow]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for t in tracks {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO tracks (path, title, artist, album, duration, size, modified)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![t.path, t.title, t.artist, t.album, t.duration, t.size, t.modified],
+            )?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    pub fn remove_tracks(&self, paths: &[String]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for p in paths {
+            self.conn
+                .execute("DELETE FROM tracks WHERE path = ?1", [p])?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    pub fn lyrics(&self, id: SongId) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT lrc FROM songs WHERE id = ?1", [id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .flatten())
+    }
+
+    // ---- annotations -----------------------------------------------------
+
+    pub fn add_annotation(
+        &self,
+        song: SongId,
+        line: i64,
+        word: Option<&str>,
+        kind: &str,
+        text: &str,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO annotations (song_id, line_index, word, kind, text) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![song, line, word, kind, text],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn annotations(&self, song: SongId) -> Result<Vec<Annotation>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, song_id, line_index, word, kind, text FROM annotations
+             WHERE song_id = ?1 ORDER BY line_index, id",
+        )?;
+        let rows = stmt.query_map([song], |r| {
+            Ok(Annotation {
+                id: r.get(0)?,
+                song_id: r.get(1)?,
+                line_index: r.get(2)?,
+                word: r.get(3)?,
+                kind: r.get(4)?,
+                text: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn delete_annotation(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM annotations WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // ---- line progress (SRS on sung lines) --------------------------------
+
+    pub fn record_line_result(
+        &self,
+        song: SongId,
+        line: i64,
+        score: f32,
+        now: i64,
+    ) -> Result<LineProgress> {
+        let prev = self.line_progress(song)?.remove(&line);
+        let (best, attempts, srs) = match prev {
+            Some(p) => (p.best_score.max(score), p.attempts + 1, p.srs),
+            None => (score, 1, SrsState::default()),
+        };
+        let srs = review(srs, quality_from_score(score), now);
+        self.conn.execute(
+            "INSERT INTO line_progress (song_id, line_index, best_score, attempts, ease, interval_days, reps, due_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(song_id, line_index) DO UPDATE SET
+               best_score = excluded.best_score, attempts = excluded.attempts, ease = excluded.ease,
+               interval_days = excluded.interval_days, reps = excluded.reps, due_at = excluded.due_at",
+            params![song, line, best, attempts, srs.ease, srs.interval_days, srs.reps, srs.due_at],
+        )?;
+        Ok(LineProgress {
+            best_score: best,
+            attempts,
+            srs,
+        })
+    }
+
+    pub fn line_progress(&self, song: SongId) -> Result<HashMap<i64, LineProgress>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT line_index, best_score, attempts, ease, interval_days, reps, due_at
+             FROM line_progress WHERE song_id = ?1",
+        )?;
+        let rows = stmt.query_map([song], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                LineProgress {
+                    best_score: r.get::<_, f64>(1)? as f32,
+                    attempts: r.get::<_, i64>(2)? as u32,
+                    srs: srs_from(r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?),
+                },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Lines due for review across the library, most overdue first.
+    pub fn due_lines(&self, now: i64, limit: usize) -> Result<Vec<(SongRow, i64, LineProgress)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.id, s.title, s.artist, s.path, s.duration,
+                    p.line_index, p.best_score, p.attempts, p.ease, p.interval_days, p.reps, p.due_at
+             FROM line_progress p JOIN songs s ON s.id = p.song_id
+             WHERE p.due_at <= ?1 ORDER BY p.due_at LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![now, limit as i64], |r| {
+            Ok((
+                Self::song_from_row(r)?,
+                r.get::<_, i64>(5)?,
+                LineProgress {
+                    best_score: r.get::<_, f64>(6)? as f32,
+                    attempts: r.get::<_, i64>(7)? as u32,
+                    srs: srs_from(r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?),
+                },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // ---- flashcards --------------------------------------------------------
+
+    pub fn add_card(&self, song: Option<SongId>, front: &str, back: &str) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO cards (song_id, front, back, due_at) VALUES (?1, ?2, ?3, 0)",
+            params![song, front, back],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn due_cards(&self, now: i64, limit: usize) -> Result<Vec<Card>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, song_id, front, back, ease, interval_days, reps, due_at FROM cards
+             WHERE due_at <= ?1 ORDER BY due_at LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![now, limit as i64], |r| {
+            Ok(Card {
+                id: r.get(0)?,
+                song_id: r.get(1)?,
+                front: r.get(2)?,
+                back: r.get(3)?,
+                srs: srs_from(r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn card_count(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM cards", [], |r| r.get(0))?)
+    }
+
+    pub fn review_card(&self, card: &Card, quality: u8, now: i64) -> Result<SrsState> {
+        let s = review(card.srs, quality, now);
+        self.conn.execute(
+            "UPDATE cards SET ease = ?2, interval_days = ?3, reps = ?4, due_at = ?5 WHERE id = ?1",
+            params![card.id, s.ease, s.interval_days, s.reps, s.due_at],
+        )?;
+        Ok(s)
+    }
+
+    pub fn delete_card(&self, id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM cards WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // ---- settings ------------------------------------------------------------
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fp(seed: u32) -> Vec<u32> {
+        let mut s = seed;
+        (0..1000)
+            .map(|_| {
+                s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+                s
+            })
+            .collect()
+    }
+
+    #[test]
+    fn same_fingerprint_same_song_new_path() {
+        let st = Store::open_in_memory().unwrap();
+        let a = st
+            .identify_song(&fp(1), "T", "A", "/old.mp3", 200.0)
+            .unwrap();
+        // Slightly corrupted copy (re-encode) at a new path.
+        let mut f2 = fp(1);
+        for v in f2.iter_mut().step_by(10) {
+            *v ^= 0b1011;
+        }
+        let b = st.identify_song(&f2, "", "", "/new.flac", 200.5).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(st.song(a).unwrap().unwrap().path, "/new.flac");
+        let c = st
+            .identify_song(&fp(2), "Other", "B", "/x.mp3", 200.0)
+            .unwrap();
+        assert_ne!(a, c);
+        assert_eq!(st.songs().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn notes_and_scores_follow_their_words() {
+        let st = Store::open_in_memory().unwrap();
+        let s = st.identify_song(&fp(4), "T", "A", "/a.mp3", 100.0).unwrap();
+        st.set_lyrics(s, "[00:01.00]one\n[00:02.00]two\n[00:03.00]three")
+            .unwrap();
+        st.add_annotation(s, 1, None, "Note", "about two").unwrap();
+        for (line, score) in [(0, 50.0), (1, 60.0), (2, 70.0)] {
+            st.record_line_result(s, line, score, 0).unwrap();
+        }
+        // Another version: an extra first line, and "three" is missing.
+        st.set_lyrics(s, "[00:00.50]intro\n[00:01.00]One,\n[00:02.00]Two")
+            .unwrap();
+        assert_eq!(st.annotations(s).unwrap()[0].line_index, 2);
+        let p = st.line_progress(s).unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!((p[&1].best_score, p[&2].best_score), (50.0, 60.0));
+    }
+
+    #[test]
+    fn adopts_a_library_from_the_old_name_once() {
+        let dir = std::env::temp_dir().join(format!("corvio_adopt_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (old, new) = (dir.join("old.db"), dir.join("sub").join("new.db"));
+        Store::open(&old)
+            .unwrap()
+            .add_card(None, "caw", "crow")
+            .unwrap();
+        assert!(Store::adopt(&old, &new).unwrap());
+        assert_eq!(Store::open(&new).unwrap().card_count().unwrap(), 1);
+        assert!(!Store::adopt(&old, &new).unwrap());
+        assert!(old.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lyrics_annotations_progress_cards() {
+        let st = Store::open_in_memory().unwrap();
+        let s = st.identify_song(&fp(3), "T", "A", "/a.mp3", 100.0).unwrap();
+        st.set_lyrics(s, "[00:01.00]hi").unwrap();
+        assert_eq!(st.lyrics(s).unwrap().as_deref(), Some("[00:01.00]hi"));
+
+        let id = st
+            .add_annotation(s, 0, Some("hi"), "Meaning", "greeting")
+            .unwrap();
+        assert_eq!(st.annotations(s).unwrap().len(), 1);
+        st.delete_annotation(id).unwrap();
+        assert!(st.annotations(s).unwrap().is_empty());
+
+        let p = st.record_line_result(s, 2, 40.0, 1000).unwrap();
+        assert_eq!(p.attempts, 1);
+        let p = st.record_line_result(s, 2, 90.0, 2000).unwrap();
+        assert_eq!((p.attempts, p.best_score), (2, 90.0));
+        assert!(st.due_lines(2000, 10).unwrap().is_empty());
+        assert_eq!(st.due_lines(i64::MAX, 10).unwrap().len(), 1);
+
+        st.add_card(Some(s), "corazón", "heart").unwrap();
+        let due = st.due_cards(0, 10).unwrap();
+        assert_eq!(due.len(), 1);
+        st.review_card(&due[0], 5, 0).unwrap();
+        assert!(st.due_cards(0, 10).unwrap().is_empty());
+
+        st.set_setting("dict", "/d.jsonl").unwrap();
+        assert_eq!(st.setting("dict").unwrap().as_deref(), Some("/d.jsonl"));
+    }
+}

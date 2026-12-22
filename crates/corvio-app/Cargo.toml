@@ -1,0 +1,17 @@
+[package]
+name = "corvio-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Corvio desktop app: karaoke-style shadowing practice for songs."
+
+[[bin]]
+name = "corvio"
+path = "src/main.rs"
+
+[dependencies]
+corvio-core = { path = "../corvio-core" }
+anyhow = "1"
+eframe = "0.31"
+egui = "0.31"
+rfd = "0.15"
