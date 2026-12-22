@@ -79,9 +79,12 @@ fn install_fallback_fonts(ctx: &egui::Context) {
 }
 
 fn main() -> eframe::Result<()> {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+        .expect("the icon is built in");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Corvio")
+            .with_icon(icon)
             .with_inner_size([1200.0, 760.0])
             .with_min_inner_size([900.0, 560.0])
             .with_maximized(true),

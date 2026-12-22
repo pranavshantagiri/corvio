@@ -13,6 +13,12 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 - **Why:** the owner reported uneven spacing twice. Causes: the toolkit cuts menu bars to 2 px of padding, the row mixed 17 and 15 px text, and the font's letters sit 0.16 of its size above the middle of the line.
 - **Checked:** screenshots of the running app.
 
+### New logo
+- **What:** the record in the corner of a black tile, as window, taskbar and program icon.
+- **Why:** the owner chose it. It was redrawn in `tools/make_icon.py` because the reference is about 200 px wide and Windows needs 256. Sizes up to 32 px use a thicker rim and no grooves, to stay readable.
+- **Changed from the reference:** the centre hole now sits at the true centre of the record.
+- The published alpha 1 still has the old icon.
+
 ## 22 December 2026
 
 ### Researched the redesign and planned eight phases

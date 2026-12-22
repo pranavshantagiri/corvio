@@ -15,3 +15,7 @@ anyhow = "1"
 eframe = "0.31"
 egui = "0.31"
 rfd = "0.15"
+
+# Puts the icon in the Windows program file.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
