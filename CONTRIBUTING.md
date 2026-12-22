@@ -55,7 +55,7 @@ Corvio is made on Windows. The libraries it uses also support macOS and Linux, b
 ### Without code
 
 - Sing with it and report what felt late, wrong or confusing. Say which headphones: wireless ones add delay.
-- Musicians: Phase 7 (band) has open questions in [docs/DESIGN.md](docs/DESIGN.md).
+- Musicians, before Phase 7 (band) starts: what do you look at while playing together? Who should lead: a laptop, a phone, the drummer? What would each player need on their own screen?
 - A real voice for the demo song.
 
 ## Rules
