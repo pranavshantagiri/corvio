@@ -4,6 +4,11 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Found cover art
+- **What:** the core finds a song's picture: the one inside the file first, then a picture beside it named after the song, or `cover`, `folder`, `front` or `album`.
+- **Why:** the song header needs it. The file is only read, never changed.
+- **Checked:** a test with files on disk; the app shows a picture lying beside the demo song. A real album file was not tried.
+
 ### Started this log
 - **Why:** the owner wants every step and its reason on record. Commits now hold one change each, with the reason in the message.
 - Entries before today were written afterwards, from notes and the old commits.
