@@ -94,6 +94,21 @@ fn feedback_page(ui: &mut egui::Ui) {
     );
 }
 
+/// The licences travel inside the program, since it is a single file.
+fn open_licences() -> std::io::Result<()> {
+    let file = data_dir().join("Licences and credits.txt");
+    let text = concat!(
+        include_str!("../../../../LICENSE"),
+        "\n\n",
+        include_str!("../../../../docs/CREDITS.md"),
+        "\n\n",
+        include_str!("../../assets/licences.txt"),
+    );
+    std::fs::write(&file, text)?;
+    std::process::Command::new("explorer").arg(file).spawn()?;
+    Ok(())
+}
+
 impl App {
     /// The theme named in the settings.
     fn chosen_theme(&self) -> Theme {
@@ -655,6 +670,30 @@ impl App {
                     });
                     row(ui, "Source", |ui| {
                         ui.hyperlink(SOURCE);
+                    });
+                    row(ui, "Licences and credits", |ui| {
+                        if ui.key("Open").clicked() {
+                            if let Err(e) = open_licences() {
+                                self.status = format!("Could not open the licences: {e}");
+                            }
+                        }
+                    });
+                    #[cfg(windows)]
+                    row(ui, "Start menu", |ui| {
+                        let there = crate::install::shortcut().is_some_and(|s| s.exists());
+                        let text = if there { "Remove" } else { "Add" };
+                        if ui.key(text).clicked() {
+                            let done = if there {
+                                crate::install::remove()
+                            } else {
+                                crate::install::add()
+                            };
+                            self.status = match done {
+                                Ok(()) if there => "Removed from the Start menu".into(),
+                                Ok(()) => "Added to the Start menu".into(),
+                                Err(e) => format!("Could not change the Start menu: {e}"),
+                            };
+                        }
                     });
                     row(ui, "All settings", |ui| {
                         let k = Key::new("Reset").fill(th().miss);

@@ -21,6 +21,10 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 - **Why:** the owner asked for a way to hear from users.
 - **Not tested:** the buttons, before the forms were online.
 
+### Simpler install
+- **What:** the program is one file. Settings > System adds it to the Start menu for this user, without administrator rights, and removes it. Licences and credits are inside it.
+- **Checked:** adding, in a stand-in user folder. **Not tested:** removing, and opening the licences from the button.
+
 ### Dusk rebuilt, and Crovious dressed for every theme
 - **What:** Dusk is now the simple, playful theme: an evening sky, chunky buttons, rounder letters, a colour for each mode, and rarely used controls put away under More, Options, and Singer, key, speed. Crovious takes his feathers, throat and beak from the theme. All of it can be set in a theme file or in Settings > Theme.
 - **Why:** the owner called the old theme poor, and wanted it kept as the simpler, more childish choice, with the mascot fitted to every theme.

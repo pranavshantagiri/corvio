@@ -10,8 +10,8 @@ A music app for Windows that teaches you to sing the songs you own. Play a song,
 
 **This is an early alpha.** Expect rough edges and a changing design.
 
-1. Get `corvio-windows-x64.zip` from [Releases](../../releases).
-2. Unzip it and open `corvio.exe`. There is nothing to install.
+1. [Download Corvio.exe](https://github.com/pranavshantagiri/corvio/releases/latest/download/Corvio.exe) and open it. That is the whole program.
+2. To keep it, choose **Settings > System > Start menu > Add**.
 3. Press **Demo song**, then **Karaoke**, then the record button. Wear headphones.
 
 Windows may warn that the publisher is unknown, because the program is not signed. Choose **More info**, then **Run anyway**, or build it yourself with the steps below.
@@ -101,4 +101,4 @@ See [PLAN.md](PLAN.md) for the task list and [ROADMAP.md](ROADMAP.md) for test f
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). Each release includes the licences of the libraries it uses. Pictures: [credits](docs/CREDITS.md).
+MIT. See [LICENSE](LICENSE). The licences of the libraries it uses are in Settings > System. Pictures: [credits](docs/CREDITS.md).
