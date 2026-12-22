@@ -35,7 +35,7 @@ fn number(s: f32, pass: f64) -> RichText {
 
 impl App {
     pub(super) fn sing_screen(&mut self, ctx: &egui::Context) {
-        let bare = |m: i8| egui::Frame::new().fill(th().case).inner_margin(m);
+        let bare = |m: i8| egui::Frame::new().fill(th().back()).inner_margin(m);
         if self.song.is_none() {
             egui::CentralPanel::default()
                 .frame(bare(6))
@@ -47,7 +47,7 @@ impl App {
             .show_separator_line(false)
             .show(ctx, |ui| self.header(ui));
         egui::TopBottomPanel::bottom("player")
-            .frame(bare(6))
+            .frame(bare(6).fill(th().over(th().case)))
             .show_separator_line(false)
             .show(ctx, |ui| self.player_bar(ui));
         egui::SidePanel::left("lines")
@@ -86,11 +86,12 @@ impl App {
             } else {
                 118.0
             };
-            if th().simple {
+            let sky = th().simple && th().glass == 0.0;
+            if sky {
                 // It runs on below the panel, whose corners are round.
                 let mut sky = ui.available_rect_before_wrap();
                 sky.set_height(tall + 40.0);
-                widgets::evening(ui.painter(), sky);
+                widgets::evening(ui.painter(), sky, 0.0);
             }
             // He sits on the edge of the panel below, so no gap.
             let gap = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
@@ -103,7 +104,7 @@ impl App {
                         egui::WidgetInfo::labeled(egui::WidgetType::Button, on, "Crovious")
                     });
                     perch = Some(seat);
-                    if th().simple {
+                    if sky {
                         let at = seat.center() - Vec2::new(0.0, tall * 0.04);
                         let c = crate::mascot::moon(th());
                         ui.painter().circle_filled(at, tall * 0.45, c);
@@ -245,7 +246,7 @@ impl App {
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let song = self.song.as_ref().unwrap();
         let p = ui.painter().with_clip_rect(rect);
-        p.rect_filled(rect, 0.0, t.panel);
+        p.rect_filled(rect, 0.0, t.over(t.panel));
         if let (Some(back), true) = (&song.backdrop, self.set.backdrop) {
             // Fill the width; show the middle of the picture.
             let part = (rect.height() / rect.width()).min(1.0) * 0.5;
@@ -362,8 +363,8 @@ impl App {
             (ui.available_height() * 0.38).clamp(120.0, 420.0)
         } else {
             // Whatever the words leave free.
-            let words = self.set.lyric_size as f32 * 2.1 + if th().simple { 74.0 } else { 52.0 };
-            (ui.available_height() - words - 54.0).clamp(130.0, 620.0)
+            let words = self.words_size(ui) * 2.1 + if th().simple { 74.0 } else { 52.0 };
+            (ui.available_height() - words - 54.0).clamp(70.0, 620.0)
         };
         let title = match self.lane.unit {
             Some((a, _)) if learn => format!("Line {}", a + 1),
@@ -479,6 +480,12 @@ impl App {
             (_, Some(c)) => c.midi,
             _ => None,
         };
+        let scene = crate::scene::Scene::chosen(&self.set.scene, th());
+        if self.board.as_ref().is_none_or(|b| b.scene != scene) {
+            self.board = Some(crate::scene::Board::load(ui.ctx(), scene));
+        }
+        let board = self.board.as_ref().map(|b| (b, self.set.scene_dark as f32));
+        let length = self.song.as_ref().map_or(1.0, |s| s.duration.max(1.0));
         widgets::melody(
             ui,
             &widgets::Melody {
@@ -487,11 +494,19 @@ impl App {
                 trace,
                 key,
                 pos,
+                part: pos / length,
+                scene: board,
                 live,
                 names: self.set.note_names,
             },
             size,
         );
+    }
+
+    /// The size of the sung line: as set, or smaller to fit a low window.
+    fn words_size(&self, ui: &egui::Ui) -> f32 {
+        let fits = ui.ctx().screen_rect().height() * 0.09 - 24.0;
+        (self.set.lyric_size as f32).min(fits.max(18.0))
     }
 
     /// The line being sung, large, and the one after it.
@@ -531,7 +546,7 @@ impl App {
                 .unwrap_or(usize::MAX),
             None => 0,
         };
-        let size = self.set.lyric_size as f32;
+        let size = self.words_size(ui);
         ui.vertical_centered(|ui| {
             // Word times are known for every synced line: from the lyrics, or
             // worked out from the audio.

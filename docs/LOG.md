@@ -4,6 +4,14 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Themes with pictures and moving scenes
+- **What:** End credits and Tokyo night. In End credits the board behind the notes travels from a day sea to a sunset sea, a forest at night and a lit town as the song goes on. Tokyo night has a skyline passing under a starry window. Dusk's hills now move too. Any scene works with any theme, and anyone can put their own picture behind the window.
+- **Why:** the owner asked for the bicycle ending of a Pokemon game and a Tokyo night, then found still pictures pointless and asked for movement. Nintendo's art can't be published here, so free pixel art follows the same journey. Who drew it: [CREDITS.md](CREDITS.md).
+- **How:** the layers are 50 KB together, and placed by the song's position. A paused song is a still picture and costs nothing.
+- **Changed along the way:** a photo of Tokyo behind the window fought with the skyline, so it became a dark sky. Notes vanished against the sunset, so they got a dark rim. The only free bicycle was a 3D model that looked wrong, so nobody rides yet; it is in [CONTRIBUTING.md](../CONTRIBUTING.md).
+- **Checked:** tests of the order of the scenes; screenshots of each stage, playing and paused, and of a personal picture. In the smallest window the sung words were cut off, and now scale to fit.
+- **Not tested:** 200% scaling, processor use while a scene plays.
+
 ### Crovious has better jokes
 - **What:** 38 new lines. He has grudges, a rival pigeon and a seagull for an agent, and gets crosser each time he is poked.
 - **Why:** the owner asked for better dialogue.

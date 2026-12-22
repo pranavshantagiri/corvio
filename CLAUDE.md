@@ -15,14 +15,14 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 
 ## Map
 - `crates/corvio-core`: no UI. `audio/` engine, decode, mic; `dsp/`; `lyrics/`; `practice/` session (state machine), coach (ticks, notes, rhythm), score, take (sing-along: melody, live pitch, line scores, mix); `library.rs` scan and search; `store.rs` SQLite.
-- `crates/corvio-app`: `app.rs` (state, library, words, review; long: grep for `fn`), `app/sing.rs` (singing logic), `app/screen.rs` (what the Sing screen draws), `app/options.rs` (settings screen), `settings.rs` (every setting: add one there and in `fields()`), `theme.rs` (colours, theme files), `controls.rs` (`Key` buttons, `section` panels), `fonts.rs`, `practice.rs` (session to devices), `widgets.rs` (lanes, waveform, lists), `mascot.rs`.
+- `crates/corvio-app`: `app.rs` (state, library, words, review; long: grep for `fn`), `app/sing.rs` (singing logic), `app/screen.rs` (what the Sing screen draws), `app/options.rs` (settings screen), `settings.rs` (every setting: add one there and in `fields()`), `theme.rs` (colours, theme files), `controls.rs` (`Key` buttons, `section` panels), `fonts.rs`, `practice.rs` (session to devices), `widgets.rs` (lanes, waveform, lists), `mascot.rs`, `scene.rs` (what moves behind the notes, by song position).
 
 ## Commands
 - Test the core (seconds once built): `cargo test --offline -p corvio-core 2>&1 | grep -E "^error|panicked|test result"`
 - Build the app: `cargo build --offline`. A release build takes over 10 minutes from scratch; use it only for the user's copy.
 - Word timing accuracy: `cargo run --offline -q -p corvio-core --example word_check -- "demo/Corvio Demo - Line by Line.wav"`
 - The same on 79 real songs (30 s the first time, then 10 s; needs `python tools/get_jamendo.py` once; `--fresh` after changing `words::listen`, `--each` per song, `--old` for the old guess, `try=gap:1,gap:2` to compare settings, `--search=50` to tune without English): `cargo run --offline -q -p corvio-core --example word_check -- bench/jamendo`
-- Icon: `python tools/make_icon.py`
+- Icon: `python tools/make_icon.py`. New pictures go in `docs/CREDITS.md`, and only with a licence that allows it
 - Without a window: `cargo run --offline -q -p corvio-core --example coach_check -- "demo/Corvio Demo - Line by Line.wav"`
 - Crovious's source shapes, joints and poses: `art/crovious`. `python tools/make_crovious.py` draws `perch.svg` into `crates/corvio-app/assets/crovious.png`, with maps so that `mascot.rs` can colour him by theme.
 - Test the GUI on a copy of the exe with a `CorvioData` folder beside it, so the user's library is untouched. Without that folder it opens the real one. A covered window does not repaint, so test one at a time.

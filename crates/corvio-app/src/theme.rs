@@ -13,6 +13,30 @@ use std::path::Path;
 
 use egui::{Color32, Stroke, Vec2};
 
+/// A picture behind the whole window. Who made them: `docs/CREDITS.md`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Picture {
+    None,
+    EndCredits,
+    TokyoNight,
+}
+
+impl Picture {
+    const NAMES: [(&'static str, Self); 3] = [
+        ("none", Self::None),
+        ("end credits", Self::EndCredits),
+        ("tokyo night", Self::TokyoNight),
+    ];
+
+    pub fn file(self) -> Option<&'static [u8]> {
+        match self {
+            Self::None => None,
+            Self::EndCredits => Some(include_bytes!("../assets/end_credits.png")),
+            Self::TokyoNight => Some(include_bytes!("../assets/tokyo_sky.png")),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Theme {
     /// Behind everything.
@@ -42,6 +66,10 @@ pub struct Theme {
     pub bevel: bool,
     /// Chunky buttons, and controls few people need are put away.
     pub simple: bool,
+    pub picture: Picture,
+    /// How far a picture shows through panels, 0 to 1. It is 0 without a
+    /// picture. Set from the settings, not by theme files.
+    pub glass: f32,
 }
 
 const fn c(hex: u32) -> Color32 {
@@ -70,6 +98,8 @@ pub const BLACK: Theme = Theme {
     corner: 3,
     bevel: true,
     simple: false,
+    picture: Picture::None,
+    glass: 0.0,
 };
 
 /// Simple and playful: evening colours, chunky buttons and fewer controls.
@@ -92,6 +122,8 @@ const DUSK: Theme = Theme {
     corner: 16,
     bevel: true,
     simple: true,
+    picture: Picture::None,
+    glass: 0.0,
 };
 
 const LAVENDER: Theme = Theme {
@@ -113,6 +145,8 @@ const LAVENDER: Theme = Theme {
     corner: 3,
     bevel: true,
     simple: false,
+    picture: Picture::None,
+    glass: 0.0,
 };
 
 const CREAM: Theme = Theme {
@@ -134,13 +168,65 @@ const CREAM: Theme = Theme {
     corner: 3,
     bevel: true,
     simple: false,
+    picture: Picture::None,
+    glass: 0.0,
 };
 
-pub const BUILT_IN: [(&str, Theme); 4] = [
+/// Pixel art of a sunset over the sea.
+const END_CREDITS: Theme = Theme {
+    case: c(0x2E2A44),
+    panel: c(0x3B3351),
+    well: c(0x272239),
+    key: c(0x80577A),
+    edge: c(0x1D1930),
+    text: c(0xFFF6E6),
+    weak: c(0xD9C3CF),
+    lit: c(0xFFC574),
+    select: c(0x7A5573),
+    song: c(0xFFC574),
+    you: c(0x86DBD0),
+    miss: c(0xFF9A90),
+    crow: c(0x2A2640),
+    throat: c(0xE4706E),
+    beak: c(0xFFB545),
+    corner: 6,
+    bevel: true,
+    simple: true,
+    picture: Picture::EndCredits,
+    glass: 0.0,
+};
+
+/// A dark sky full of stars, and the city behind the notes.
+const TOKYO_NIGHT: Theme = Theme {
+    case: c(0x0B0C18),
+    panel: c(0x14162A),
+    well: c(0x0A0B15),
+    key: c(0x2C3050),
+    edge: c(0x05060C),
+    text: c(0xE6E8F5),
+    weak: c(0x989CBC),
+    lit: c(0xFFE3C2),
+    select: c(0x3A3F6B),
+    song: c(0xFF9F5E),
+    you: c(0x62D0F0),
+    miss: c(0xFF7385),
+    crow: c(0x46507E),
+    throat: c(0xFF6B5E),
+    beak: c(0xFFB347),
+    corner: 5,
+    bevel: true,
+    simple: false,
+    picture: Picture::TokyoNight,
+    glass: 0.0,
+};
+
+pub const BUILT_IN: [(&str, Theme); 6] = [
     ("Black", BLACK),
     ("Lavender", LAVENDER),
     ("Dusk", DUSK),
     ("Cream", CREAM),
+    ("End credits", END_CREDITS),
+    ("Tokyo night", TOKYO_NIGHT),
 ];
 
 thread_local!(static NOW: Cell<Theme> = const { Cell::new(BLACK) });
@@ -183,6 +269,10 @@ impl Theme {
                 "corner" => t.corner = v.parse().unwrap_or(t.corner).min(MOST_ROUND),
                 "bevel" => t.bevel = v == "yes",
                 "simple" => t.simple = v == "yes",
+                "picture" => {
+                    let known = Picture::NAMES.iter().find(|x| x.0 == v);
+                    t.picture = known.map_or(Picture::None, |x| x.1);
+                }
                 _ => {
                     let hex = v.strip_prefix('#').filter(|h| h.len() == 6);
                     let hex = hex.and_then(|h| u32::from_str_radix(h, 16).ok());
@@ -204,10 +294,26 @@ impl Theme {
         }
         let word = |on: bool| if on { "yes" } else { "no" };
         let (bevel, simple) = (word(self.bevel), word(self.simple));
+        let picture = Picture::NAMES.iter().find(|x| x.1 == self.picture);
+        let picture = picture.map_or("none", |x| x.0);
         out + &format!(
-            "corner = {}\nbevel = {bevel}\nsimple = {simple}\n",
+            "corner = {}\nbevel = {bevel}\nsimple = {simple}\npicture = {picture}\n",
             self.corner
         )
+    }
+
+    /// A surface, see-through when there is a picture behind it.
+    pub fn over(self, surface: Color32) -> Color32 {
+        surface.gamma_multiply(1.0 - self.glass)
+    }
+
+    /// Behind the panels: the picture, or the window colour.
+    pub fn back(self) -> Color32 {
+        if self.glass > 0.0 {
+            Color32::TRANSPARENT
+        } else {
+            self.case
+        }
     }
 
     pub fn is_light(self) -> bool {
@@ -238,7 +344,7 @@ impl Theme {
             (text_size, roomy)
         };
         let edge = Stroke::new(1.0, self.edge);
-        v.panel_fill = self.case;
+        v.panel_fill = self.over(self.case);
         v.window_fill = self.panel;
         v.window_stroke = edge;
         v.window_corner_radius = self.corner.into();
@@ -369,10 +475,11 @@ mod tests {
     fn crovious_stands_out() {
         for (name, t) in BUILT_IN {
             // In a simple theme the moon is behind him.
-            let back = if t.simple {
-                crate::mascot::moon(t)
-            } else {
-                t.case
+            let back = match t.picture {
+                // The sky at the upper right of the picture.
+                Picture::EndCredits => c(0x8CA8B3),
+                _ if t.simple => crate::mascot::moon(t),
+                _ => t.case,
             };
             let (a, b) = (brightness(t.crow), brightness(back));
             assert!((a - b).abs() > 0.13, "{name}: {a:.2} on {b:.2}");

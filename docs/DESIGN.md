@@ -33,7 +33,7 @@ Written 22 December 2026 after the first alpha was used on real songs. Tasks are
 
 **Buttons that feel pressed.** A light top edge and dark bottom edge at rest. On press the light flips, the face darkens and the label moves down 1 px, at once, with no fade. Switches that stay on stay pressed in and light up amber. Playback buttons use drawn symbols; words are kept for actions a symbol can't explain.
 
-**Themes.** Black (default), Lavender, Cream, and Dusk: the simple one, with an evening sky, chunky buttons and fewer controls showing. Crovious is coloured by the theme. A theme is one small text file of colours, corner size and font. Skins with pictures come after that.
+**Themes.** Black (default), Lavender, Cream, and Dusk: the simple one, with an evening sky, chunky buttons and fewer controls showing. Crovious is coloured by the theme. A theme is one small text file of colours, corner size and font. End credits and Tokyo night add a picture behind the window and a scene behind the notes. The user can replace the picture with their own, and use any scene with any theme. A scene is placed by the song's position alone, so it stops with the song and causes no extra repainting.
 
 **Words in the app.** Name the thing or the action. No descriptions under buttons, no encouragement, no jokes. Full sentences only for errors, and there they say what to do.
 

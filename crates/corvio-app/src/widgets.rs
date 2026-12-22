@@ -28,6 +28,10 @@ pub struct Melody<'a> {
     /// Semitones the song is transposed by.
     pub key: i32,
     pub pos: f64,
+    /// How far through the song that is, 0 to 1.
+    pub part: f64,
+    /// The moving picture behind, and how much it is dimmed.
+    pub scene: Option<(&'a crate::scene::Board, f32)>,
     /// Your pitch right now.
     pub live: Option<f32>,
     /// Write note names beside the lines.
@@ -54,8 +58,8 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
     let step = (bottom - top) / (hi - lo) as f32;
     let y_of = |midi: f32| bottom - (midi - lo as f32) * step;
 
-    if th().simple {
-        evening(&painter, rect);
+    if let Some((scene, dark)) = m.scene {
+        scene.paint(&painter, rect, m.pos, m.part, dark);
     }
     // A line for each natural C and G is enough to read height by.
     for n in (lo..=hi).filter(|_| !th().simple) {
@@ -93,6 +97,9 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
             th().song
                 .gamma_multiply(if n.end < m.pos { 0.35 } else { 0.65 })
         };
+        if m.scene.is_some_and(|s| s.0.busy()) {
+            painter.rect_filled(bar.expand(2.5), round + 2.5, th().well);
+        }
         painter.rect_filled(bar, round, fill);
     }
 
@@ -157,8 +164,8 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
     }
 }
 
-/// Hills under an evening sky. Still, so it costs nothing.
-pub fn evening(p: &egui::Painter, rect: Rect) {
+/// Hills under an evening sky, passed at `pos` seconds.
+pub fn evening(p: &egui::Painter, rect: Rect, pos: f32) {
     let t = th();
     let mix = |a: Color32, b: Color32, by: f32| -> Color32 {
         (egui::Rgba::from(a) * (1.0 - by) + egui::Rgba::from(b) * by).into()
@@ -195,7 +202,7 @@ pub fn evening(p: &egui::Painter, rect: Rect) {
     );
     // Two steps that share no pattern leave no clumps or rows.
     for i in 1..46 {
-        let along = (i as f32 * 0.754_878).fract();
+        let along = (i as f32 * 0.754_878 - pos * 0.002).rem_euclid(1.0);
         let down = (i as f32 * 0.569_84).fract() * 0.55;
         let at = rect.min + Vec2::new(rect.width() * along, 8.0 + rect.height() * down);
         let size = if i % 5 == 0 { 1.9 } else { 1.1 };
@@ -208,9 +215,14 @@ pub fn evening(p: &egui::Painter, rect: Rect) {
         }
     };
     let (far, near) = (mix(t.key, glow, 0.55), t.panel);
-    band(&hill(0.66, 1.3, 0.4), foot, far, mix(far, near, 0.6));
+    band(
+        &hill(0.66, 1.3, 0.4 + pos * 0.06),
+        foot,
+        far,
+        mix(far, near, 0.6),
+    );
     let ground = mix(t.case, t.well, 0.3);
-    band(&hill(0.80, 2.1, 2.6), foot, ground, ground);
+    band(&hill(0.80, 2.1, 2.6 + pos * 0.2), foot, ground, ground);
     let base = Rect::from_min_max(Pos2::new(rect.left(), foot - 0.5), rect.max);
     let r = round as u8;
     let corners = egui::CornerRadius {

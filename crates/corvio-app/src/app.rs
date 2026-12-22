@@ -238,6 +238,12 @@ pub struct App {
     crow: Option<egui::TextureHandle>,
     /// Simple themes put some controls away; this brings them out.
     extras: bool,
+    /// The picture behind the window, and where it came from.
+    picture: Option<egui::TextureHandle>,
+    picture_from: (crate::theme::Picture, String),
+    picture_rx: Option<Receiver<Option<egui::ColorImage>>>,
+    /// What moves behind the notes.
+    board: Option<crate::scene::Board>,
     /// The same for the choices in Learn.
     learn_extras: bool,
     talk: crate::mascot::Talk,
@@ -344,8 +350,20 @@ fn load_song(path: PathBuf) -> Result<LoadResult> {
     })
 }
 
-fn read_cover(bytes: &[u8]) -> Option<Cover> {
-    use image::imageops::{blur, FilterType};
+/// A picture of any size, made no larger than a window needs.
+fn read_picture(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let pic = decode_picture(bytes)?;
+    let pic = if pic.width().max(pic.height()) > 2560 {
+        pic.resize(2560, 2560, image::imageops::FilterType::Triangle)
+    } else {
+        pic
+    };
+    let pic = pic.to_rgb8();
+    let size = [pic.width() as usize, pic.height() as usize];
+    Some(egui::ColorImage::from_rgb(size, pic.as_raw()))
+}
+
+fn decode_picture(bytes: &[u8]) -> Option<image::DynamicImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -354,7 +372,12 @@ fn read_cover(bytes: &[u8]) -> Option<Cover> {
     limits.max_image_width = Some(8000);
     limits.max_image_height = Some(8000);
     reader.limits(limits);
-    let pic = reader.decode().ok()?;
+    reader.decode().ok()
+}
+
+fn read_cover(bytes: &[u8]) -> Option<Cover> {
+    use image::imageops::{blur, FilterType};
+    let pic = decode_picture(bytes)?;
     let to_egui = |p: &image::RgbImage| {
         let size = [p.width() as usize, p.height() as usize];
         egui::ColorImage::from_rgb(size, p.as_raw())
@@ -481,6 +504,10 @@ impl App {
             settings_page: 0,
             crow: None,
             extras: false,
+            picture: None,
+            picture_from: (crate::theme::Picture::None, String::new()),
+            picture_rx: None,
+            board: None,
             learn_extras: false,
             talk: crate::mascot::Talk::new(0, true, 12),
             themes: theme::saved(&options::themes_dir()),
@@ -1325,6 +1352,7 @@ impl eframe::App for App {
         self.handle_keys(ctx);
         self.apply_look(ctx);
 
+        self.paint_picture(ctx);
         self.top_bar(ctx);
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -1344,29 +1372,29 @@ impl eframe::App for App {
             Tab::Words => {
                 self.side_panel(ctx);
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(th().case).inner_margin(6))
+                    .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
                     .show(ctx, |ui| {
                         section(ui, "Lyrics", |_| {}, |ui| self.lyrics_view(ui))
                     });
             }
             Tab::Recordings => {
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(th().case).inner_margin(6))
+                    .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
                     .show(ctx, |ui| self.recordings_view(ui));
             }
             Tab::Review => {
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(th().case).inner_margin(6))
+                    .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
                     .show(ctx, |ui| self.review_view(ui));
             }
             Tab::Settings => {
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(th().case).inner_margin(6))
+                    .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
                     .show(ctx, |ui| self.settings_view(ui));
             }
             Tab::Library => {
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(th().case).inner_margin(6))
+                    .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
                     .show(ctx, |ui| {
                         section(ui, "Library", |_| {}, |ui| self.library_view(ui))
                     });

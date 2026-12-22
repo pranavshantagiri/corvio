@@ -43,7 +43,7 @@ cargo run --release -p corvio-core --example inspect -- "demo/Corvio Demo - Line
 | Karaoke | Records you over the song, with the singer's voice on or off. Your pitch is drawn on the melody as you sing, in any octave. Afterwards: a score per line, playback with music or voice alone, and saving as WAV |
 | Learn | Teaches a line in steps: say it in rhythm, sing it on one note, then sing the melody from slow to full speed. Shows each word under its tick with its note |
 | Practise one line | **Start line** takes it from slow to full speed; **Loop at 50%** repeats it slowly |
-| Settings | Every colour, fonts, sizes, corners, delays, scoring, frame rates. A theme is a small text file you can share. The mascot can be removed |
+| Settings | Every colour, fonts, sizes, corners, delays, scoring, frame rates. Six themes, three of them with a scene that moves as the song plays, or your own picture. A theme is a small text file you can share. The mascot can be removed |
 | Slow down without pitch change | Streaming **WSOLA** time-stretch, written from scratch and allocation-free, running in the audio callback |
 | Loop a line cleanly | Loop wrap goes through WSOLA's overlap-add, so it crossfades; 8 ms gain ramps on pause/play |
 | Change key (transpose) | WSOLA stretch then resample, so pitch moves by up to 6 semitones each way while tempo stays put; scoring follows the new key |
@@ -89,10 +89,12 @@ replaced song is sent back over a ring buffer and dropped on the UI thread.
 
 See [PLAN.md](PLAN.md) for the task list and [ROADMAP.md](ROADMAP.md) for test findings and future plans (companion mode for Spotify, player features, games, mobile).
 
+![Black, Dusk, End credits and Tokyo night](docs/themes.jpg)
+
 ## Contribute
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists open problems in sound, languages, interface and platforms, each with a number to beat or a clear finish.
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). Each release includes the licences of the libraries it uses.
+MIT. See [LICENSE](LICENSE). Each release includes the licences of the libraries it uses. Pictures: [credits](docs/CREDITS.md).

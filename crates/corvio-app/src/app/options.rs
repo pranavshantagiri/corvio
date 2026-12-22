@@ -1,6 +1,7 @@
 //! The Settings screen: pages on the left, one setting per row on the right.
 
 use super::*;
+use crate::scene::{self, Scene};
 use crate::theme::{self, Theme};
 use crate::{fonts, settings::Settings};
 
@@ -82,6 +83,15 @@ impl App {
             fonts::install(ctx, &fonts_now.0, &fonts_now.1);
             self.fonts_in_use = Some(fonts_now);
         }
+        let mut theme = theme;
+        let from = (theme.picture, s.picture.clone());
+        if from != self.picture_from {
+            self.load_picture(from);
+        }
+        if self.picture.is_some() {
+            theme.glass = self.set.glass as f32;
+        }
+        let s = &self.set;
         let look = (theme, s.text_size as f32, s.roomy);
         if self.look_in_use != Some(look) {
             look.0.apply(ctx, look.1, look.2);
@@ -89,6 +99,59 @@ impl App {
             // Crovious changes with it.
             self.crow = None;
         }
+    }
+
+    /// Read the theme's picture, or the user's own, off this thread.
+    fn load_picture(&mut self, from: (theme::Picture, String)) {
+        let (built_in, own) = from.clone();
+        self.picture_from = from;
+        self.picture_rx = None;
+        if own.is_empty() && built_in == theme::Picture::None {
+            self.picture = None;
+            return;
+        }
+        let (tx, rx) = channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let bytes = if own.is_empty() {
+                built_in.file().map(<[u8]>::to_vec)
+            } else {
+                std::fs::read(own).ok()
+            };
+            let _ = tx.send(bytes.and_then(|b| read_picture(&b)));
+            ctx.request_repaint();
+        });
+        self.picture_rx = Some(rx);
+    }
+
+    /// Fill the window with the picture, cutting off what does not fit.
+    pub(super) fn paint_picture(&mut self, ctx: &egui::Context) {
+        if let Some(done) = self.picture_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.picture_rx = None;
+            let own = !self.picture_from.1.is_empty();
+            if done.is_none() && own {
+                self.status = format!("Could not open picture: {}", self.picture_from.1);
+            }
+            // The built-in ones are pixel art, which keeps its edges.
+            let pixels = !own;
+            let options = if pixels {
+                egui::TextureOptions::NEAREST
+            } else {
+                egui::TextureOptions::LINEAR
+            };
+            self.picture = done.map(|p| ctx.load_texture("picture", p, options));
+            // The panels change with it on the next frame.
+            ctx.request_repaint();
+        }
+        let Some(pic) = &self.picture else { return };
+        let rect = ctx.screen_rect();
+        let size = pic.size_vec2();
+        let scale = (rect.width() / size.x).max(rect.height() / size.y);
+        let part = rect.size() / (size * scale) * 0.5;
+        let middle = egui::pos2(0.5, 0.5);
+        let uv = egui::Rect::from_min_max(middle - part, middle + part);
+        ctx.layer_painter(egui::LayerId::background())
+            .image(pic.id(), rect, uv, Color32::WHITE);
     }
 
     /// Save changed settings, but not on every step of a dragged slider.
@@ -275,6 +338,64 @@ impl App {
             },
         );
         ui.add_space(6.0);
+        section(
+            ui,
+            "Moving scene behind the notes",
+            |_| {},
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let all = Scene::NAMES.iter().map(|x| x.0);
+                    for name in std::iter::once(scene::BY_THEME).chain(all) {
+                        // The theme buttons above have the same names.
+                        ui.push_id("scene", |ui| {
+                            ui.pick(&mut self.set.scene, name.to_string(), name)
+                        });
+                    }
+                });
+                egui::Grid::new("scene").num_columns(2).show(ui, |ui| {
+                    let mut dark = self.set.scene_dark * 100.0;
+                    num(ui, "Dimming", &mut dark, 0.0..=90.0, 1.0, "%");
+                    self.set.scene_dark = dark / 100.0;
+                });
+            },
+        );
+        ui.add_space(6.0);
+        section(
+            ui,
+            "Picture behind the window",
+            |_| {},
+            |ui| {
+                egui::Grid::new("picture")
+                    .num_columns(2)
+                    .spacing([24.0, 8.0])
+                    .min_col_width(170.0)
+                    .show(ui, |ui| {
+                        row(ui, "Your own picture", |ui| {
+                            if ui.key("Choose").clicked() {
+                                let ask = rfd::FileDialog::new()
+                                    .add_filter("Pictures", &["png", "jpg", "jpeg"]);
+                                if let Some(p) = ask.pick_file() {
+                                    self.set.picture = p.to_string_lossy().into_owned();
+                                }
+                            }
+                            if !self.set.picture.is_empty() {
+                                if ui.key("Remove").clicked() {
+                                    self.set.picture.clear();
+                                }
+                                let name = Path::new(&self.set.picture).file_name();
+                                let name = name.unwrap_or_default().to_string_lossy();
+                                ui.label(RichText::new(name).weak());
+                            }
+                        });
+                        if self.picture.is_some() {
+                            let mut glass = self.set.glass * 100.0;
+                            num(ui, "See-through panels", &mut glass, 2.0..=70.0, 1.0, "%");
+                            self.set.glass = glass / 100.0;
+                        }
+                    });
+            },
+        );
+        ui.add_space(6.0);
         let before = self.chosen_theme();
         let mut t = before;
         section(
@@ -331,6 +452,7 @@ impl App {
                     });
             },
         );
+        ui.add_space(6.0);
         if t != before {
             self.set.custom = t.to_text();
             self.set.theme = "Custom".into();

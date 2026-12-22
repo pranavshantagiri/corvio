@@ -273,7 +273,7 @@ pub fn section<R>(
     let t = th();
     let edge = if t.simple { 0.0 } else { 1.0 };
     egui::Frame::new()
-        .fill(t.panel)
+        .fill(t.over(t.panel))
         .stroke(Stroke::new(edge, t.edge))
         .corner_radius(t.corner)
         .show(ui, |ui| {

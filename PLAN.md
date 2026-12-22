@@ -34,6 +34,8 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Themes as text files that can be shared
 - [x] Dusk rebuilt as the simple, playful theme
 - [x] Crovious coloured by every theme
+- [x] Picture themes: End credits, Tokyo night, or the user's own picture
+- [x] Scenes that move behind the notes with the song
 - [ ] Choose shortcut keys
 
 **Check:** screenshots of every screen beside the first version; every label centred to within 1 px.

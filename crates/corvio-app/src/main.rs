@@ -6,6 +6,7 @@ mod controls;
 mod fonts;
 mod mascot;
 mod practice;
+mod scene;
 mod settings;
 mod theme;
 mod widgets;
