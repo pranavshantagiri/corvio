@@ -4,6 +4,12 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Released 0.1.0-alpha.2
+- **What:** one file, `Corvio.exe`, and the same in a zip with the licences. It is marked as the latest release so the download link in the README always works.
+- **Checked on the release file:** it starts, plays the demo, removes its Start menu entry and opens the licences. GitHub accepts the three feedback forms. All 80 tests pass.
+- **Processor use while playing:** 47% of one core in Black, 28% in End credits, 17% in Tokyo night, one reading each. Readings on this computer swing too much to compare themes; none shows a scene costing more.
+- **Not tested:** other computers, a real microphone and headphones, 200% scaling.
+
 ### Themes with pictures and moving scenes
 - **What:** End credits and Tokyo night. In End credits the board behind the notes travels from a day sea to a sunset sea, a forest at night and a lit town as the song goes on. Tokyo night has a skyline passing under a starry window. Dusk's hills now move too. Any scene works with any theme, and anyone can put their own picture behind the window.
 - **Why:** the owner asked for the bicycle ending of a Pokemon game and a Tokyo night, then found still pictures pointless and asked for movement. Nintendo's art can't be published here, so free pixel art follows the same journey. Who drew it: [CREDITS.md](CREDITS.md).
