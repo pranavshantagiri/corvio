@@ -54,7 +54,7 @@ cargo run --release -p corvio-core --example inspect -- "demo/Corvio Demo - Line
 | Scoring | **YIN** pitch tracking → octave normalisation → **DTW** alignment (tempo doesn't matter) → melody and coverage scores, plus a pitch-contour plot |
 | Synced lyrics | LRC parser/writer (word-level timing, offsets, several timestamps per line); **tap-to-sync** for plain text |
 | Lyrics lookup | Automatic: library, then tags embedded in the file, then .lrc/.txt beside it, then the open **LRCLIB** API (title/artist/album/duration only; can be turned off). Uses the Windows certificate store, so it works behind antivirus HTTPS scanning. |
-| Word timing | Most lyrics only time whole lines. Corvio learns how the singer's letters sound from the song itself and finds each word: typically 0.07 s off on 79 test songs, with no AI model |
+| Word timing | Most lyrics only time whole lines. Corvio learns how the singer's letters sound from the song itself and finds each word: typically 0.07 s off on 79 test songs, with no AI model. [How it works](docs/WORD_TIMING.md) |
 | Lyric timing check | Lyrics timed for a different release (longer intro, remaster) are shifted to fit your file: a vocal-presence signal (voice band, centre-weighted) is slid against the lines, as subtitle tools ffsubsync and alass do for speech; it only acts when both halves of the song agree |
 | Audio formats | Built in: MP3, MP2, FLAC, WAV, AIFF, CAF, Ogg Vorbis, AAC, M4A (AAC/ALAC), MKA. With FFmpeg installed, also Opus, WebM, WMA, WavPack, APE, AC3, DSD and anything else FFmpeg reads |
 | Song identity | **Haitsma–Kalker acoustic fingerprint**: notes and progress follow the song across renames and re-encodes |

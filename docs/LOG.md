@@ -12,6 +12,10 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 - **Checked:** tests that he wears every built-in theme and stands out from what is behind him, that text stays readable, and that theme files survive saving; screenshots of all four themes.
 - **Not tested:** small windows, or 150% and 200% scaling.
 
+### Word timing written up
+- **What:** [WORD_TIMING.md](WORD_TIMING.md) explains the method, measures what each part adds, and compares it with published work. The benchmark now also averages by song, as papers do.
+- **Found:** learning from the song does nearly all the work. A sound of its own for each word, and the reward for sudden changes, add almost nothing. The best published system is more accurate without being told when lines start, but was trained on 87,785 songs.
+
 ### New word finder
 - **What:** words are placed by learning what this singer's letters sound like from the song itself. See [DESIGN.md](DESIGN.md), section 5.
 - **Why:** the owner saw words out of step and held words missed. The old guess shared a line out by syllables.

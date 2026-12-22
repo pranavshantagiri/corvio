@@ -5,6 +5,7 @@
 //! `word_check song.wav` needs an .lrc with word times beside the song.
 //! `word_check bench/jamendo` runs the JamendoLyrics songs
 //! (`python tools/get_jamendo.py` fetches them).
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -245,6 +246,46 @@ fn report(name: &str, words: &[&Word]) {
     );
 }
 
+/// The way papers report it: every song counts the same, however many words
+/// it has. The range holds the true average 95 times in 100, judged by drawing
+/// songs again at random.
+fn by_song(name: &str, words: &[&Word]) {
+    let mut songs: HashMap<&str, Vec<f64>> = HashMap::new();
+    for w in words {
+        songs.entry(&w.song).or_default().push(w.off.abs());
+    }
+    let mut songs: Vec<(&str, Vec<f64>)> = songs.into_iter().collect();
+    songs.sort_by_key(|s| s.0);
+    let n = songs.len();
+    let part = |e: &[f64], f: &dyn Fn(f64) -> f64| e.iter().map(|x| f(*x)).sum::<f64>();
+    let averages = |f: &dyn Fn(f64) -> f64| -> (f64, f64, f64) {
+        let own: Vec<f64> = songs
+            .iter()
+            .map(|(_, e)| part(e, f) / e.len() as f64)
+            .collect();
+        let mut seed = 1u64;
+        let mut drawn: Vec<f64> = (0..2000)
+            .map(|_| {
+                let pick = (0..n).map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    own[(seed % n as u64) as usize]
+                });
+                pick.sum::<f64>() / n as f64
+            })
+            .collect();
+        drawn.sort_by(f64::total_cmp);
+        (own.iter().sum::<f64>() / n as f64, drawn[50], drawn[1949])
+    };
+    if n == 0 {
+        return;
+    }
+    let (e, e0, e1) = averages(&|x| x);
+    let (p, p0, p1) = averages(&|x| if x <= 0.3 { 100.0 } else { 0.0 });
+    println!("{name:<22}{n:>6} songs  mean {e:.2} s ({e0:.2} to {e1:.2})  within 0.3 s {p:.0}% ({p0:.0} to {p1:.0})");
+}
+
 /// Do `f` to every item on all but two of the processor's threads.
 fn spread<T: Send, R: Send>(items: Vec<T>, threads: usize, f: impl Fn(T) -> R + Sync) -> Vec<R> {
     let (queue, done) = (Mutex::new(items), Mutex::new(Vec::new()));
@@ -420,6 +461,8 @@ fn main() -> anyhow::Result<()> {
         let own: Vec<_> = guessed.iter().copied().filter(|w| w.group == g).collect();
         report(g, &own);
     }
+    by_song("by song, guessed", &guessed);
+    by_song("by song, every word", &words.iter().collect::<Vec<_>>());
     if each {
         let mut names: Vec<_> = guessed.iter().map(|w| (&w.group, &w.song)).collect();
         names.sort();
