@@ -104,7 +104,7 @@ pub fn score_attempt_transposed(
 
     let (rv, uv) = (rt.voiced_secs(), ut.voiced_secs());
     if uv < 0.25 {
-        out.message = "Didn't hear you. Sing louder or move closer to the mic.".into();
+        out.message = "No voice heard".into();
         return out;
     }
     let line_secs = reference.len() as f32 / ref_sr as f32;
@@ -133,8 +133,7 @@ pub fn score_attempt_transposed(
             ratio.min(1.0)
         }) * 100.0;
         out.total = out.coverage;
-        out.message =
-            "No clear melody found in this line of the song, so only coverage was scored.".into();
+        out.message = "No melody in this line, so only length was scored".into();
         return out;
     }
 
@@ -153,10 +152,10 @@ pub fn score_attempt_transposed(
     out.pitch = (1.0 - err / 4.0).clamp(0.0, 1.0) * 100.0;
     out.total = 0.75 * out.pitch + 0.25 * out.coverage;
     out.message = match out.total {
-        t if t >= 85.0 => "Very close to the original.".into(),
-        t if t >= 65.0 => "Passed.".into(),
-        t if t >= 45.0 => "Close. Listen again and match the melody.".into(),
-        _ => "Not yet. Try it slower.".into(),
+        t if t >= 85.0 => "On the melody".into(),
+        t if t >= 65.0 => "Passed".into(),
+        t if t >= 45.0 => "Off the melody in places".into(),
+        _ => "Off the melody".into(),
     };
     out
 }

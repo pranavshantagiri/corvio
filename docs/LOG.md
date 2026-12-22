@@ -4,6 +4,10 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Shortened the score messages
+- **What:** scores say "Late", "No voice heard" or "Off the melody" instead of giving advice.
+- **Why:** the owner asked for labels only.
+
 ### Fixed the song clock
 - **What:** the position now means what is heard at this moment. Each audio block notes which part of the song it holds and when the sound device will play it; the screen works out the rest between blocks.
 - **Why:** the owner saw words out of step. The old clock pointed at sound that was prepared, not heard: up to 23 ms early from stretching, plus the whole delay of the sound device. It also moved in steps.

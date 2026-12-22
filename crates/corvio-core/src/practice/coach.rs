@@ -301,9 +301,9 @@ pub fn score_timing(words: &[WordTick], user: &[f32], sr: u32, lead: f64, speed:
 
 fn timing_tip(t: &Timing) -> Option<&'static str> {
     if t.offset > 0.28 {
-        Some("You came in late. Start right at the arrow.")
+        Some("Late")
     } else if t.offset < -0.12 {
-        Some("You came in early. Wait for the arrow.")
+        Some("Early")
     } else {
         None
     }
@@ -335,14 +335,14 @@ pub fn score_step(
         rhythm: Some(timing.score),
     };
     if onsets(user, sr).is_empty() {
-        out.message = "I didn't hear you. Come closer to the mic.".into();
+        out.message = "No voice heard".into();
         return out;
     }
     let mut steady = 100.0;
     if focus == Focus::OneNote {
         if voiced.len() < 25 {
             out.total = 0.0;
-            out.message = "That sounded spoken. Hold a note on each word.".into();
+            out.message = "Spoken, not sung".into();
             return out;
         }
         voiced.sort_by(f32::total_cmp);
@@ -357,9 +357,9 @@ pub fn score_step(
     }
     out.message = match timing_tip(&timing) {
         Some(tip) => tip.into(),
-        None if steady < 65.0 => "Your note moved around. Pick one and stay on it.".into(),
-        None if timing.score < 65.0 => "Match each word to its tick.".into(),
-        None => "In time.".into(),
+        None if steady < 65.0 => "Note not steady".into(),
+        None if timing.score < 65.0 => "Words off their marks".into(),
+        None => "In time".into(),
     };
     out
 }
@@ -494,6 +494,6 @@ mod tests {
         assert!(step(&[220.0]).total > 90.0);
         let wandering = step(&[220.0, 262.0, 330.0, 392.0]);
         assert!(wandering.pitch < 65.0, "{}", wandering.pitch);
-        assert!(wandering.message.contains("stay on it"));
+        assert!(wandering.message.contains("steady"));
     }
 }
