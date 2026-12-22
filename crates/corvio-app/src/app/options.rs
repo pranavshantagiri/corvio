@@ -5,8 +5,12 @@ use crate::scene::{self, Scene};
 use crate::theme::{self, Theme};
 use crate::{fonts, settings::Settings};
 
-const PAGES: [&str; 8] = [
-    "Theme", "Text", "Start", "Playback", "Singing", "Lyrics", "Library", "System",
+/// Where the page on sending feedback is in `PAGES`.
+pub(super) const FEEDBACK_PAGE: usize = 8;
+const SOURCE: &str = "https://github.com/pranavshantagiri/corvio";
+
+const PAGES: [&str; 9] = [
+    "Theme", "Text", "Start", "Playback", "Singing", "Lyrics", "Library", "System", "Feedback",
 ];
 
 const KEYS: [(&str, &str); 8] = [
@@ -54,6 +58,40 @@ fn num(
                 .suffix(unit),
         );
     });
+}
+
+/// Feedback goes to the project's page on GitHub, in the browser. Nothing is
+/// sent by the app; the address holds only the version.
+fn feedback_page(ui: &mut egui::Ui) {
+    section(
+        ui,
+        "Feedback",
+        |_| {},
+        |ui| {
+            egui::Grid::new("feedback")
+                .num_columns(2)
+                .spacing([24.0, 8.0])
+                .min_col_width(170.0)
+                .show(ui, |ui| {
+                    for (name, button, form) in [
+                        ("Something is wrong", "Report", "problem.yml"),
+                        ("Something is missing", "Suggest", "idea.yml"),
+                        ("Your own theme", "Share", "theme.yml"),
+                    ] {
+                        row(ui, name, |ui| {
+                            if ui.key(button).clicked() {
+                                let version = env!("CARGO_PKG_VERSION");
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
+                                    "{SOURCE}/issues/new?template={form}&version={version}"
+                                )));
+                            }
+                        });
+                    }
+                });
+            ui.add_space(4.0);
+            ui.label(RichText::new("Opens GitHub in the browser. Reports are public.").weak());
+        },
+    );
 }
 
 impl App {
@@ -198,6 +236,7 @@ impl App {
                         "Theme" => self.theme_page(ui),
                         "Library" => self.library_page(ui),
                         "System" => self.system_page(ui),
+                        "Feedback" => feedback_page(ui),
                         name => {
                             section(
                                 ui,
@@ -615,7 +654,7 @@ impl App {
                         }
                     });
                     row(ui, "Source", |ui| {
-                        ui.hyperlink("https://github.com/pranavshantagiri/corvio");
+                        ui.hyperlink(SOURCE);
                     });
                     row(ui, "All settings", |ui| {
                         let k = Key::new("Reset").fill(th().miss);

@@ -1,0 +1,25 @@
+name: Share a theme
+description: A theme you made, for others to use
+labels: [enhancement]
+body:
+  - type: textarea
+    id: theme
+    attributes:
+      label: Theme file
+      description: Settings > Theme > Save, then paste the text of the file here
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: picture
+    attributes:
+      label: Screenshot
+  - type: input
+    id: source
+    attributes:
+      label: Background picture
+      description: If it has one, a link to the page that shows who made it and its licence. Game, film and artist pictures can't be included without permission.
+  - type: input
+    id: version
+    attributes:
+      label: Version

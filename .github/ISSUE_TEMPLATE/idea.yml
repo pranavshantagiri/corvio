@@ -1,0 +1,19 @@
+name: Something is missing
+description: A feature or a change you would like
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like to do?
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it now?
+      description: Another app, or not at all
+  - type: input
+    id: version
+    attributes:
+      label: Version

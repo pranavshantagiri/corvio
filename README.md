@@ -91,6 +91,10 @@ See [PLAN.md](PLAN.md) for the task list and [ROADMAP.md](ROADMAP.md) for test f
 
 ![Black, Dusk, End credits and Tokyo night](docs/themes.jpg)
 
+## Feedback
+
+[Report a problem, suggest something or share a theme](https://github.com/pranavshantagiri/corvio/issues/new/choose). In the app: Settings > Feedback.
+
 ## Contribute
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists open problems in sound, languages, interface and platforms, each with a number to beat or a clear finish.

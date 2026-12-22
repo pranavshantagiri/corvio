@@ -1511,6 +1511,11 @@ impl App {
                 ui.close_menu();
                 self.load_dictionary_dialog();
             }
+            if ui.button("Send feedback...").clicked() {
+                ui.close_menu();
+                self.settings_page = options::FEEDBACK_PAGE;
+                self.go_to(Tab::Settings);
+            }
         });
     }
 

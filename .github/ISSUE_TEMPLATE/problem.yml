@@ -1,0 +1,28 @@
+name: Something is wrong
+description: A crash, a wrong score, words out of step, anything that does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect? A screenshot helps. Reports are public, so leave out anything private.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where?
+      options: [Playing, Words and lyrics, Karaoke, Learn, Scores and pitch, Library, Themes and settings, Installing or starting, Somewhere else]
+    validations:
+      required: true
+  - type: dropdown
+    id: headphones
+    attributes:
+      label: Listening on
+      options: [Wired headphones, Bluetooth headphones, Speakers, Does not matter]
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: In Settings > System
