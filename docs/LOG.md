@@ -8,6 +8,12 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 - **Why:** the owner wants every step and its reason on record. Commits now hold one change each, with the reason in the message.
 - Entries before today were written afterwards, from notes and the old commits.
 
+### Measured word timing on real songs
+- **What:** `tools/get_jamendo.py` fetches the JamendoLyrics test songs. `word_check` hides their word times and compares Corvio's guesses.
+- **Why:** the demo has 17 words, too few to tell a real improvement from luck.
+- **Result:** 79 songs, 18,197 guessed words. Typical error 0.23 s; 58% within 0.3 s. Words held 1 s or longer: 0.61 s, and 75% of them late. This is the number Phase 2 has to beat.
+- **Went wrong:** the first download fetched links instead of songs, and refused one file by mistake. Both fixed and the download repeated.
+
 ### Fixed the top bar and label centring
 - **What:** menus and screens share one text size, one gap and one line, with menus first and a divider between. Labels are centred in every button.
 - **Why:** the owner reported uneven spacing twice. Causes: the toolkit cuts menu bars to 2 px of padding, the row mixed 17 and 15 px text, and the font's letters sit 0.16 of its size above the middle of the line.

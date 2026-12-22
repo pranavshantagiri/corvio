@@ -21,6 +21,7 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 - Test the core (seconds once built): `cargo test --offline -p corvio-core 2>&1 | grep -E "^error|panicked|test result"`
 - Build the app: `cargo build --offline`. A release build takes over 10 minutes from scratch; use it only for the user's copy.
 - Word timing accuracy: `cargo run --offline -q -p corvio-core --example word_check -- "demo/Corvio Demo - Line by Line.wav"`
+- The same on 79 real songs (15 s, needs `python tools/get_jamendo.py` once): `cargo run --offline -q -p corvio-core --example word_check -- bench/jamendo`
 - Icon: `python tools/make_icon.py`
 - Without a window: `cargo run --offline -q -p corvio-core --example coach_check -- "demo/Corvio Demo - Line by Line.wav"`
 - Test the GUI on a copy of the exe with a `CorvioData` folder beside it, so the user's library is untouched.
