@@ -30,6 +30,8 @@ pub struct Wsola {
     /// Finished output samples (one hop) per channel.
     ready: [Vec<f32>; MAX_CHANNELS],
     ready_pos: usize,
+    /// The read head moved and nothing has been computed from there yet.
+    jumped: bool,
     /// Input index where the previous frame started (`None` before the first frame).
     prev_start: Option<isize>,
     /// Nominal analysis position in input frames.
@@ -63,6 +65,7 @@ impl Wsola {
             ola: [vec![0.0; frame_len], vec![0.0; frame_len]],
             ready: [vec![0.0; hop], vec![0.0; hop]],
             ready_pos: hop, // empty
+            jumped: true,
             prev_start: None,
             nominal: 0.0,
             speed: 1.0,
@@ -85,9 +88,19 @@ impl Wsola {
         self.nominal
     }
 
+    /// Position of the next sample `pop` returns, which trails `position` by
+    /// whatever is left of the current hop.
+    pub fn next_sample(&self) -> f64 {
+        if self.jumped {
+            return self.nominal;
+        }
+        self.nominal - (self.hop - self.ready_pos) as f64 * self.speed
+    }
+
     /// Move the read head. Keeps the overlap state so the jump cross-fades.
     pub fn set_position(&mut self, frame: f64) {
         self.nominal = frame.max(0.0);
+        self.jumped = true;
     }
 
     /// Hard reset: clears all state (used when a different song is loaded).
@@ -96,6 +109,7 @@ impl Wsola {
             self.ola[c].iter_mut().for_each(|x| *x = 0.0);
         }
         self.ready_pos = self.hop;
+        self.jumped = true;
         self.prev_start = None;
         // Negative is allowed (zero-padded): `stretch` primes half a frame early.
         self.nominal = frame;
@@ -161,6 +175,7 @@ impl Wsola {
             ola[len - self.hop..].iter_mut().for_each(|x| *x = 0.0);
         }
         self.ready_pos = 0;
+        self.jumped = false;
         self.prev_start = Some(start);
 
         if (self.speed - 1.0).abs() < 1e-9 {

@@ -4,6 +4,13 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Fixed the song clock
+- **What:** the position now means what is heard at this moment. Each audio block notes which part of the song it holds and when the sound device will play it; the screen works out the rest between blocks.
+- **Why:** the owner saw words out of step. The old clock pointed at sound that was prepared, not heard: up to 23 ms early from stretching, plus the whole delay of the sound device. It also moved in steps.
+- **Result:** in tests at 50%, 100% and 125% speed the clock is within 5 ms, and a jump shows its target at once.
+- **Went wrong:** the first version showed up to 9 ms before the target right after a jump. The test caught it.
+- **Not tested:** real headphones. Bluetooth adds delay the computer does not know about, so that needs the setting.
+
 ### Found cover art
 - **What:** the core finds a song's picture: the one inside the file first, then a picture beside it named after the song, or `cover`, `folder`, `front` or `album`.
 - **Why:** the song header needs it. The file is only read, never changed.

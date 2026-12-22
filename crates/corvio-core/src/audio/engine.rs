@@ -12,8 +12,9 @@
 //! Signal path: track (source rate) → WSOLA (tempo) → gain ramp (click-free
 //! pause/play) → linear resampler (source rate → device rate) → device.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -66,10 +67,40 @@ pub enum Command {
     SetVolume(f32),
 }
 
+/// Which part of the song is heard when. Written once per audio block.
+#[derive(Clone, Copy, Default)]
+struct Clock {
+    /// Song position, in source frames, of the block's first sample.
+    first: f64,
+    /// Position just after its last sample.
+    last: f64,
+    /// Where this stretch of playback began: a seek, a start or a loop.
+    from: f64,
+    /// Source frames per second of real time.
+    rate: f64,
+    /// When the first sample reaches the ear, in seconds since `epoch`.
+    heard: f64,
+}
+
+impl Clock {
+    /// The position heard at `now`.
+    fn at(&self, now: f64) -> f64 {
+        let p = self.first + (now - self.heard) * self.rate;
+        // Not yet heard after a jump: wait at its start instead of showing
+        // what came before. Late next block: wait for it.
+        p.min(self.last).max(self.from)
+    }
+}
+
 /// Lock-free state published by the audio thread.
-#[derive(Default)]
 pub struct EngineStatus {
-    position: AtomicU64,
+    /// `Clock` as f64 bits. `turn` is odd while it is being written, so a
+    /// reader can tell that it got half of an old one and try again.
+    clock: [AtomicU64; 5],
+    turn: AtomicU64,
+    epoch: Instant,
+    /// Seconds from writing a sample to hearing it, as f32 bits.
+    delay: AtomicU32,
     playing: AtomicBool,
     loaded: AtomicBool,
     segments_finished: AtomicU64,
@@ -77,9 +108,63 @@ pub struct EngineStatus {
     peak: AtomicU32,
 }
 
+impl Default for EngineStatus {
+    fn default() -> Self {
+        Self {
+            clock: Default::default(),
+            turn: AtomicU64::new(0),
+            epoch: Instant::now(),
+            delay: AtomicU32::new(0),
+            playing: AtomicBool::new(false),
+            loaded: AtomicBool::new(false),
+            segments_finished: AtomicU64::new(0),
+            peak: AtomicU32::new(0),
+        }
+    }
+}
+
 impl EngineStatus {
+    fn set_clock(&self, c: Clock) {
+        let turn = self.turn.load(Ordering::Relaxed);
+        self.turn.store(turn + 1, Ordering::Relaxed);
+        fence(Ordering::Release);
+        for (a, v) in self
+            .clock
+            .iter()
+            .zip([c.first, c.last, c.from, c.rate, c.heard])
+        {
+            a.store(v.to_bits(), Ordering::Relaxed);
+        }
+        self.turn.store(turn + 2, Ordering::Release);
+    }
+
+    fn clock(&self) -> Clock {
+        loop {
+            let turn = self.turn.load(Ordering::Acquire);
+            let v = |i: usize| f64::from_bits(self.clock[i].load(Ordering::Relaxed));
+            let c = Clock {
+                first: v(0),
+                last: v(1),
+                from: v(2),
+                rate: v(3),
+                heard: v(4),
+            };
+            fence(Ordering::Acquire);
+            if turn % 2 == 0 && self.turn.load(Ordering::Relaxed) == turn {
+                return c;
+            }
+            std::hint::spin_loop();
+        }
+    }
+
+    /// The song position being heard right now, in source frames.
     pub fn position(&self) -> usize {
-        self.position.load(Ordering::Relaxed) as usize
+        self.clock().at(self.epoch.elapsed().as_secs_f64()).max(0.0) as usize
+    }
+    /// Seconds between handing sound to the device and hearing it, as far as
+    /// the device knows. Wireless headphones add more.
+    pub fn delay(&self) -> f64 {
+        f32::from_bits(self.delay.load(Ordering::Relaxed)) as f64
     }
     pub fn is_playing(&self) -> bool {
         self.playing.load(Ordering::Relaxed)
@@ -114,6 +199,8 @@ pub struct Renderer {
     gain: f32,
     gain_step: f32,
     finish_after_fade: bool,
+    /// Where the current stretch of playback began, in source frames.
+    from: f64,
 
     // Linear resampler state.
     step: f64,
@@ -147,6 +234,7 @@ impl Renderer {
             // 8 ms fades.
             gain_step: 1.0 / (0.008 * device_rate as f32),
             finish_after_fade: false,
+            from: 0.0,
             step: 1.0,
             phase: 0.0,
             a: [0.0; 2],
@@ -172,6 +260,7 @@ impl Renderer {
                     self.region = None;
                     self.running = false;
                     self.gain = 0.0;
+                    self.from = 0.0;
                     self.apply_rate();
                     self.status.loaded.store(true, Ordering::Relaxed);
                 }
@@ -186,6 +275,7 @@ impl Renderer {
                     if let Some(w) = &mut self.wsola {
                         w.set_position(f as f64);
                     }
+                    self.from = f as f64;
                 }
                 Command::SetRegion(r) => self.region = r,
                 Command::PlayRegion(r) => {
@@ -193,6 +283,7 @@ impl Renderer {
                     if let Some(w) = &mut self.wsola {
                         w.set_position(r.start as f64);
                     }
+                    self.from = r.start as f64;
                     if self.track.is_some() {
                         self.running = true;
                         self.finish_after_fade = false;
@@ -241,7 +332,10 @@ impl Renderer {
             if let Some(r) = self.region {
                 if pos >= r.end as f64 {
                     match r.mode {
-                        RegionMode::Loop => w.set_position(r.start as f64),
+                        RegionMode::Loop => {
+                            w.set_position(r.start as f64);
+                            self.from = r.start as f64;
+                        }
                         RegionMode::Once => {
                             if self.running {
                                 self.running = false;
@@ -280,8 +374,16 @@ impl Renderer {
         [f[0] * g, f[1] * g]
     }
 
-    fn render<T: SizedSample + FromSample<f32>>(&mut self, out: &mut [T], channels: usize) {
+    /// `delay`: seconds until the first sample of `out` is heard.
+    fn render<T: SizedSample + FromSample<f32>>(
+        &mut self,
+        out: &mut [T],
+        channels: usize,
+        delay: f64,
+    ) {
         self.handle_commands();
+        let now = self.status.epoch.elapsed().as_secs_f64();
+        let first = self.wsola.as_ref().map_or(0.0, |w| w.next_sample());
         let mut peak = 0.0f32;
         for frame in out.chunks_mut(channels) {
             let s = [
@@ -300,9 +402,21 @@ impl Renderer {
             }
         }
         if let Some(w) = &self.wsola {
+            let last = w.next_sample();
+            let secs = (out.len() / channels.max(1)) as f64 / self.device_rate as f64;
+            // Measured, so it is right for every speed and pitch. A block with
+            // a loop in it starts over from the loop's start.
+            let first = if last < first { self.from } else { first };
+            self.status.set_clock(Clock {
+                first,
+                last,
+                from: self.from,
+                rate: (last - first) / secs.max(1e-6),
+                heard: now + delay,
+            });
             self.status
-                .position
-                .store(w.position().max(0.0) as u64, Ordering::Relaxed);
+                .delay
+                .store((delay as f32).to_bits(), Ordering::Relaxed);
         }
         self.status.playing.store(self.running, Ordering::Relaxed);
         self.status.peak.store(peak.to_bits(), Ordering::Relaxed);
@@ -368,7 +482,7 @@ impl Engine {
             let mut block = [0.0f32; 960];
             while !r.commands.is_abandoned() {
                 while done < (from.elapsed().as_secs_f64() * device_rate as f64) as usize {
-                    r.render(&mut block, 2);
+                    r.render(&mut block, 2, 0.0);
                     done += 480;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(5));
@@ -416,7 +530,13 @@ fn build<T: SizedSample + FromSample<f32>>(
 ) -> Result<cpal::Stream> {
     Ok(device.build_output_stream(
         config,
-        move |data: &mut [T], _| renderer.render(data, channels),
+        move |data: &mut [T], info| {
+            let t = info.timestamp();
+            let delay = t.playback.duration_since(&t.callback);
+            // Some drivers report nonsense; no real device takes a second.
+            let delay = delay.map_or(0.0, |d| d.as_secs_f64().min(1.0));
+            renderer.render(data, channels, delay)
+        },
         err_fn,
         None,
     )?)
@@ -458,9 +578,9 @@ mod tests {
             let _ = tx.push(c);
         }
         let mut out = vec![0.0f32; (48_000.0 * secs) as usize * 2];
-        r.render(&mut out, 2);
+        r.render(&mut out, 2, 0.0);
         let left: Vec<f32> = out.chunks(2).skip(4800).map(|f| f[0]).collect(); // skip fade-in
-        let consumed = status.position.load(Ordering::Relaxed) as f64 / rate as f64;
+        let consumed = status.clock().last / rate as f64;
         (zero_crossing_hz(&left, 48_000), consumed)
     }
 
@@ -478,5 +598,65 @@ mod tests {
         let want = 440.0 * 2f64.powf(-5.0 / 12.0);
         assert!((hz - want).abs() < 5.0, "down 5 semitones: {hz} vs {want}");
         assert!((used - 2.8).abs() < 0.15, "70% speed kept: {used}");
+    }
+
+    fn rig() -> (Renderer, rtrb::Producer<Command>, Arc<EngineStatus>) {
+        let buf = AudioBuffer::new(48_000, vec![vec![0.1; 48_000 * 20]]);
+        let track = Arc::new(Track {
+            original: buf.clone(),
+            karaoke: buf,
+        });
+        let (mut tx, rx) = rtrb::RingBuffer::new(16);
+        let (gtx, _) = rtrb::RingBuffer::new(4);
+        let status = Arc::new(EngineStatus::default());
+        let r = Renderer::new(48_000, rx, gtx, status.clone());
+        let _ = tx.push(Command::Load(track, Box::new(Wsola::new(48_000))));
+        (r, tx, status)
+    }
+
+    #[test]
+    fn the_clock_shows_what_is_heard_not_what_is_prepared() {
+        for speed in [0.5, 1.0, 1.25] {
+            let (mut r, mut tx, status) = rig();
+            let _ = tx.push(Command::SetSpeed(speed));
+            let _ = tx.push(Command::Play);
+            let mut out = vec![0.0f32; 960]; // 10 ms
+            for _ in 0..200 {
+                r.render(&mut out, 2, 0.08);
+            }
+            let c = status.clock();
+            // The last block starts 1.99 s in, and is heard 80 ms after that.
+            let at = |t: f64| c.at(c.heard + t) / 48_000.0;
+            assert!((at(0.0) - 1.99 * speed).abs() < 0.005, "{}", at(0.0));
+            assert!((at(-0.08) - 1.91 * speed).abs() < 0.005, "{}", at(-0.08));
+            // It never runs past the sound that exists.
+            assert!((at(5.0) - 2.0 * speed).abs() < 0.005, "{}", at(5.0));
+        }
+    }
+
+    #[test]
+    fn a_seek_shows_its_target_at_once_and_never_what_came_before() {
+        let (mut r, mut tx, status) = rig();
+        let _ = tx.push(Command::Play);
+        let mut out = vec![0.0f32; 960];
+        for _ in 0..33 {
+            r.render(&mut out, 2, 0.1);
+        }
+        let _ = tx.push(Command::Pause);
+        r.render(&mut out, 2, 0.1);
+        r.render(&mut out, 2, 0.1);
+        let _ = tx.push(Command::Seek(480_000));
+        r.render(&mut out, 2, 0.1);
+        assert_eq!(status.position(), 480_000, "paused");
+        let _ = tx.push(Command::PlayRegion(Region {
+            start: 96_000,
+            end: 144_000,
+            mode: RegionMode::Loop,
+        }));
+        for i in 0..250 {
+            r.render(&mut out, 2, 0.1);
+            let p = status.position();
+            assert!((96_000..145_500).contains(&p), "block {i}: {p}");
+        }
     }
 }
