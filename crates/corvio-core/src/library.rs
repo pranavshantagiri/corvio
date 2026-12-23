@@ -24,6 +24,10 @@ pub struct TrackRow {
     pub title: String,
     pub artist: String,
     pub album: String,
+    /// Empty when the file does not say.
+    pub album_artist: String,
+    /// See [`crate::audio::decode::TrackMeta::number`].
+    pub number: i64,
     pub duration: f64,
     pub size: i64,
     pub modified: i64,
@@ -71,6 +75,22 @@ fn walk(dir: &Path, out: &mut Vec<(PathBuf, i64, i64)>) {
     }
 }
 
+fn read_row((path, size, modified): &(PathBuf, i64, i64)) -> TrackRow {
+    let (meta, duration) = read_meta(path).unwrap_or_default();
+    let (artist, title) = crate::audio::decode::guess_from_filename(path);
+    TrackRow {
+        path: path.to_string_lossy().into_owned(),
+        title: meta.title.unwrap_or(title),
+        artist: meta.artist.unwrap_or(artist),
+        album: meta.album.unwrap_or_default(),
+        album_artist: meta.album_artist.unwrap_or_default(),
+        number: meta.number,
+        duration: duration.unwrap_or(0.0),
+        size: *size,
+        modified: *modified,
+    }
+}
+
 /// Bring the stored track list up to date with the library's folders.
 pub fn scan(store: &mut Store, progress: &ScanProgress) -> Result<ScanStats> {
     let mut known: HashMap<String, (i64, i64)> = store
@@ -97,33 +117,39 @@ pub fn scan(store: &mut Store, progress: &ScanProgress) -> Result<ScanStats> {
         total: files.len(),
         ..Default::default()
     };
-    let mut batch = Vec::new();
-    for (path, size, modified) in files {
+    let old = |(p, size, modified): &(PathBuf, i64, i64)| {
+        let key = p.to_string_lossy();
+        known.get(key.as_ref()) == Some(&(*size, *modified))
+    };
+    let (same, new): (Vec<_>, Vec<_>) = files.iter().cloned().partition(old);
+    progress.done.store(same.len(), Ordering::Relaxed);
+    for (p, ..) in &files {
+        known.remove(p.to_string_lossy().as_ref());
+    }
+    // Most of the time goes into waiting for the disk, so several at once.
+    let hands = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 6));
+    for part in new.chunks(120) {
         if progress.cancel.load(Ordering::Relaxed) {
             break;
         }
-        let key = path.to_string_lossy().into_owned();
-        if known.remove(&key) != Some((size, modified)) {
-            let (meta, duration) = read_meta(&path).unwrap_or_default();
-            let (artist, title) = crate::audio::decode::guess_from_filename(&path);
-            batch.push(TrackRow {
-                path: key,
-                title: meta.title.unwrap_or(title),
-                artist: meta.artist.unwrap_or(artist),
-                album: meta.album.unwrap_or_default(),
-                duration: duration.unwrap_or(0.0),
-                size,
-                modified,
-            });
-            stats.added += 1;
-            if batch.len() >= 100 {
-                store.save_tracks(&batch)?;
-                batch.clear();
-            }
-        }
-        progress.done.fetch_add(1, Ordering::Relaxed);
+        let read = |files: &[(PathBuf, i64, i64)]| {
+            let row = |f| {
+                let row = read_row(f);
+                progress.done.fetch_add(1, Ordering::Relaxed);
+                row
+            };
+            files.iter().map(row).collect::<Vec<_>>()
+        };
+        let batch: Vec<TrackRow> = std::thread::scope(|s| {
+            let jobs = part.chunks(part.len().div_ceil(hands));
+            let jobs: Vec<_> = jobs.map(|f| s.spawn(move || read(f))).collect();
+            jobs.into_iter()
+                .flat_map(|j| j.join().unwrap_or_default())
+                .collect()
+        });
+        stats.added += batch.len();
+        store.save_tracks(&batch)?;
     }
-    store.save_tracks(&batch)?;
     if !progress.cancel.load(Ordering::Relaxed) {
         let gone: Vec<String> = known
             .into_keys()
@@ -165,6 +191,98 @@ impl Index {
             .filter(|&i| words.iter().all(|w| self.keys[i].contains(w)))
             .collect()
     }
+
+    /// Put `found` in order. Tracks that are equal keep the order of their
+    /// album.
+    pub fn sort(&self, found: &mut [usize], by: Column, backwards: bool) {
+        let t = &self.tracks;
+        found.sort_by_cached_key(|&i| {
+            let r = &t[i];
+            let text = match by {
+                Column::Title => r.title.to_lowercase(),
+                Column::Artist => r.artist.to_lowercase(),
+                Column::Album => r.album.to_lowercase(),
+                Column::Time => format!("{:08.0}", r.duration),
+            };
+            // Without a name goes last.
+            (text.is_empty(), text, r.album.to_lowercase(), r.number, i)
+        });
+        if backwards {
+            found.reverse();
+        }
+    }
+
+    /// The albums among `found`, by artist and then name.
+    pub fn albums(&self, found: &[usize]) -> Vec<Album> {
+        let mut by_key: HashMap<(String, String), Vec<usize>> = HashMap::new();
+        for &i in found {
+            let r = &self.tracks[i];
+            if r.album.is_empty() {
+                continue;
+            }
+            // Two artists can have an album of one name. Without an album
+            // artist, the folder tells them apart.
+            let who = if r.album_artist.is_empty() {
+                let dir = Path::new(&r.path).parent();
+                dir.map_or(String::new(), |d| d.to_string_lossy().into_owned())
+            } else {
+                r.album_artist.to_lowercase()
+            };
+            by_key
+                .entry((r.album.to_lowercase(), who))
+                .or_default()
+                .push(i);
+        }
+        let album = |mut tracks: Vec<usize>| {
+            tracks.sort_by_key(|&i| (self.tracks[i].number, i));
+            let first = &self.tracks[tracks[0]];
+            let same = tracks
+                .iter()
+                .all(|&i| self.tracks[i].artist == first.artist);
+            Album {
+                name: first.album.clone(),
+                artist: match () {
+                    _ if !first.album_artist.is_empty() => first.album_artist.clone(),
+                    _ if same => first.artist.clone(),
+                    _ => "Various artists".into(),
+                },
+                tracks,
+            }
+        };
+        let mut all: Vec<Album> = by_key.into_values().map(album).collect();
+        all.sort_by_cached_key(|a| (a.artist.to_lowercase(), a.name.to_lowercase(), a.tracks[0]));
+        all
+    }
+
+    /// The artists among `found`, with how many tracks each has.
+    pub fn artists(&self, found: &[usize]) -> Vec<(String, usize)> {
+        let mut all: HashMap<String, (String, usize)> = HashMap::new();
+        for r in found.iter().map(|&i| &self.tracks[i]) {
+            if !r.artist.is_empty() {
+                let one = all.entry(r.artist.to_lowercase());
+                one.or_insert_with(|| (r.artist.clone(), 0)).1 += 1;
+            }
+        }
+        let mut all: Vec<_> = all.into_iter().collect();
+        all.sort();
+        all.into_iter().map(|a| a.1).collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Title,
+    Artist,
+    Album,
+    Time,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Album {
+    pub name: String,
+    pub artist: String,
+    /// Positions in the index, in the album's order.
+    pub tracks: Vec<usize>,
 }
 
 #[cfg(test)]
@@ -239,5 +357,42 @@ mod tests {
         assert_eq!(ix.search("ELV blu"), [0]);
         assert_eq!(ix.search("éva"), [2]);
         assert_eq!(ix.search(""), [0, 1, 2]);
+    }
+
+    #[test]
+    fn albums_and_order() {
+        let t = |title: &str, artist: &str, album: &str, by: &str, dir: &str, n: i64| TrackRow {
+            title: title.into(),
+            artist: artist.into(),
+            album: album.into(),
+            album_artist: by.into(),
+            path: format!("/{dir}/{title}.mp3"),
+            number: n,
+            ..Default::default()
+        };
+        let ix = Index::new(vec![
+            t("b", "X", "Hits", "", "x", 2),
+            t("a", "X", "Hits", "", "x", 1),
+            t("c", "Y", "Hits", "", "y", 1),
+            t("d", "Y", "Mix", "All", "one", 1002),
+            t("e", "Z", "mix", "all", "two", 1001),
+            t("f", "Z", "", "", "z", 0),
+        ]);
+        let all: Vec<usize> = (0..6).collect();
+        let albums = ix.albums(&all);
+        let short: Vec<_> = albums
+            .iter()
+            .map(|a| (a.artist.as_str(), a.tracks.clone()))
+            .collect();
+        assert_eq!(
+            short,
+            [("all", vec![4, 3]), ("X", vec![1, 0]), ("Y", vec![2])]
+        );
+        assert_eq!(ix.artists(&all)[2], ("Z".to_string(), 2));
+        let mut found = all.clone();
+        ix.sort(&mut found, Column::Album, false);
+        assert_eq!(found, [1, 2, 0, 4, 3, 5]);
+        ix.sort(&mut found, Column::Title, true);
+        assert_eq!(found, [5, 4, 3, 2, 0, 1]);
     }
 }

@@ -99,9 +99,9 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Gapless, equal loudness, 10-band EQ, crossfade
 - [ ] Cut the silence that MP3 encoders add, so that MP3 albums have no gaps either; check that saved word times still fit
 ### 5.2 Browsing
-- [ ] Library tree, cover wall, track list with sortable columns
-- [ ] Artist and album pages
-- [ ] Playlists with M3U import and export
+- [x] Cover wall, artists, track list with sortable columns
+- [x] Artist and album pages
+- [x] Playlists with M3U import and export
 ### 5.3 Now playing
 - [x] Cover page: large cover, track details, synced lyrics, waveform
 - [ ] Mini player; full-screen lyrics

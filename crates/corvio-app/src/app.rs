@@ -15,7 +15,7 @@ use corvio_core::audio::input::Recorder;
 use corvio_core::dsp::{fingerprint, karaoke};
 use corvio_core::learn::dictionary::{tokenize, Dictionary};
 use corvio_core::learn::srs;
-use corvio_core::library::{self, Index, ScanProgress, ScanStats};
+use corvio_core::library::{Index, ScanProgress, ScanStats};
 use corvio_core::lyrics::align;
 use corvio_core::lyrics::auto::{self, OnlineMatch, Query};
 use corvio_core::lyrics::lrc::{self, Lyrics};
@@ -39,6 +39,7 @@ use crate::theme::{self, th, Theme};
 use crate::widgets::{self, fmt_time};
 
 mod by_hand;
+mod library;
 mod options;
 mod player;
 mod screen;
@@ -209,8 +210,7 @@ pub struct App {
     search: String,
     /// Put the cursor in the search box on the next frame.
     focus_search: bool,
-    /// Show songs with notes or progress instead of the whole library.
-    practised_only: bool,
+    shelf: library::Shelf,
     folders: Vec<String>,
     scan_rx: Option<Receiver<Result<ScanStats, String>>>,
     scan: Arc<ScanProgress>,
@@ -505,7 +505,7 @@ impl App {
             found: Vec::new(),
             search: String::new(),
             focus_search: false,
-            practised_only: false,
+            shelf: library::Shelf::new(&cc.egui_ctx),
             folders: Vec::new(),
             scan_rx: None,
             scan: Default::default(),
@@ -1516,7 +1516,7 @@ impl App {
         match act {
             Act::Find => {
                 self.tab = Tab::Library;
-                self.practised_only = false;
+                self.shelf.view = library::View::Songs;
                 self.focus_search = true;
                 return;
             }
@@ -2495,236 +2495,6 @@ impl App {
                 },
             );
         });
-    }
-
-    fn reload_tracks(&mut self) {
-        let Some(st) = &self.store else { return };
-        self.folders = st.folders().unwrap_or_default();
-        self.index = Index::new(st.tracks().unwrap_or_default());
-        self.found = self.index.search(&self.search);
-        let paths = self.index.tracks.iter().enumerate();
-        self.by_path = paths.map(|(i, t)| (PathBuf::from(&t.path), i)).collect();
-    }
-
-    /// Look for new, changed and deleted files in the background.
-    fn start_scan(&mut self) {
-        if self.folders.is_empty() || self.scan_rx.is_some() {
-            return;
-        }
-        let (tx, rx) = channel();
-        self.scan = Default::default();
-        let progress = self.scan.clone();
-        std::thread::spawn(move || {
-            let res = Store::open(&db_path()).and_then(|mut st| library::scan(&mut st, &progress));
-            let _ = tx.send(res.map_err(|e| format!("{e:#}")));
-        });
-        self.scan_rx = Some(rx);
-    }
-
-    fn add_folder(&mut self) {
-        if let (Some(dir), Some(st)) = (rfd::FileDialog::new().pick_folder(), &self.store) {
-            let _ = st.add_folder(&dir.to_string_lossy());
-            self.reload_tracks();
-            self.start_scan();
-        }
-    }
-
-    /// Play this track, and then the rest of the list on screen.
-    fn play_track(&mut self, i: usize) {
-        let path = PathBuf::from(&self.index.tracks[i].path);
-        if !path.exists() {
-            self.status = format!("File not found: {}", path.display());
-            return;
-        }
-        let list = |k: &usize| PathBuf::from(&self.index.tracks[*k].path);
-        let all: Vec<PathBuf> = self.found.iter().map(list).collect();
-        let first = self.found.iter().position(|k| *k == i);
-        self.go_to(Tab::Player);
-        match first {
-            Some(first) => self.open_list(all, first, true),
-            None => self.open_list(vec![path], 0, true),
-        }
-    }
-
-    fn library_view(&mut self, ui: &mut egui::Ui) {
-        use std::sync::atomic::Ordering::Relaxed;
-        ui.horizontal(|ui| {
-            ui.pick(&mut self.practised_only, false, "All music");
-            ui.pick(&mut self.practised_only, true, "Opened songs");
-            ui.add_space(8.0);
-            if ui.key("Add folder").clicked() {
-                self.add_folder();
-            }
-            if self.scan_rx.is_some() {
-                ui.spinner();
-                ui.label(format!(
-                    "{} of {}",
-                    self.scan.done.load(Relaxed),
-                    self.scan.total.load(Relaxed)
-                ));
-                if ui.key("Stop").clicked() {
-                    self.scan.cancel.store(true, Relaxed);
-                }
-            }
-        });
-        ui.add_space(4.0);
-        if self.practised_only {
-            self.practised_view(ui);
-            return;
-        }
-
-        let mut play = None;
-        ui.horizontal(|ui| {
-            let hint = "Search";
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(hint)
-                    .desired_width(420.0),
-            );
-            if std::mem::take(&mut self.focus_search) {
-                r.request_focus();
-            }
-            if r.changed() {
-                self.found = self.index.search(&self.search);
-            }
-            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                play = self.found.first().copied();
-            }
-            ui.label(
-                RichText::new(format!(
-                    "{} of {} tracks",
-                    self.found.len(),
-                    self.index.tracks.len()
-                ))
-                .weak(),
-            );
-        });
-        ui.add_space(4.0);
-        if self.index.tracks.is_empty() {
-            ui.label(RichText::new("No music folders").weak());
-        }
-
-        let width = ui.available_width() - 16.0;
-        let cols = [width * 0.38, width * 0.25, width * 0.28, width * 0.09];
-        let height = ui.spacing().interact_size.y;
-        let (head, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
-        let mut x = head.left() + 6.0;
-        for (name, w) in ["Title", "Artist", "Album", "Time"].into_iter().zip(cols) {
-            ui.painter().text(
-                egui::pos2(x, head.center().y),
-                egui::Align2::LEFT_CENTER,
-                name,
-                egui::TextStyle::Small.resolve(ui.style()),
-                th().weak,
-            );
-            x += w;
-        }
-        ui.painter().hline(
-            head.x_range(),
-            head.bottom(),
-            egui::Stroke::new(1.0, th().edge),
-        );
-        // Only visible rows are laid out, so library size doesn't matter.
-        egui::ScrollArea::vertical()
-            .auto_shrink([false; 2])
-            .show_rows(ui, height, self.found.len(), |ui, rows| {
-                for row in rows {
-                    let i = self.found[row];
-                    let t = &self.index.tracks[i];
-                    let (rect, resp) =
-                        ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
-                    let playing = self
-                        .song
-                        .as_ref()
-                        .is_some_and(|s| s.path == Path::new(&t.path));
-                    widgets::row_back(ui, rect, row, playing, resp.hovered());
-                    let mut x = rect.left() + 6.0;
-                    let secs = t.duration.round() as u64;
-                    let len = format!("{}:{:02}", secs / 60, secs % 60);
-                    let cells = [&t.title, &t.artist, &t.album, &len];
-                    for (k, (text, w)) in cells.into_iter().zip(cols).enumerate() {
-                        let cell = egui::Rect::from_min_size(
-                            egui::pos2(x, rect.top()),
-                            Vec2::new(w - 10.0, height),
-                        );
-                        let mut text = RichText::new(text);
-                        if k > 0 {
-                            text = text.color(ui.visuals().text_color().gamma_multiply(0.75));
-                        }
-                        let label = egui::Label::new(text)
-                            .truncate()
-                            .selectable(false)
-                            .sense(egui::Sense::hover());
-                        let mut child = ui.new_child(
-                            egui::UiBuilder::new()
-                                .max_rect(cell)
-                                .layout(egui::Layout::left_to_right(Align::Center)),
-                        );
-                        child.add(label);
-                        x += w;
-                    }
-                    if resp.double_clicked() {
-                        play = Some(i);
-                    }
-                    resp.context_menu(|ui| {
-                        if ui.button("Play").clicked() {
-                            play = Some(i);
-                            ui.close_menu();
-                        }
-                        for (name, soon) in [("Play next", true), ("Add to queue", false)] {
-                            if ui.button(name).clicked() {
-                                self.playing.state().queue.add(PathBuf::from(&t.path), soon);
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                }
-            });
-        if let Some(i) = play {
-            self.play_track(i);
-        }
-    }
-
-    fn practised_view(&mut self, ui: &mut egui::Ui) {
-        let mut open = None;
-        let mut remove = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Grid::new("lib")
-                .striped(true)
-                .num_columns(4)
-                .show(ui, |ui| {
-                    for s in &self.library {
-                        ui.label(RichText::new(&s.title).strong());
-                        ui.label(&s.artist);
-                        ui.label(fmt_time(s.duration));
-                        ui.horizontal(|ui| {
-                            if ui.key("Open").clicked() {
-                                open = Some(s.clone());
-                            }
-                            if ui
-                                .key("Remove")
-                                .on_hover_text("Deletes notes and progress, not the file")
-                                .clicked()
-                            {
-                                remove = Some(s.id);
-                            }
-                        });
-                        ui.end_row();
-                    }
-                });
-        });
-        if let Some(s) = open {
-            if Path::new(&s.path).exists() {
-                self.tab = Tab::Practice;
-                self.open_song(PathBuf::from(&s.path));
-            } else {
-                self.status = format!("File not found: {}", s.path);
-            }
-        }
-        if let (Some(id), Some(st)) = (remove, &self.store) {
-            let _ = st.delete_song(id);
-            self.refresh_review();
-        }
     }
 
     fn windows(&mut self, ctx: &egui::Context) {

@@ -176,7 +176,7 @@ impl App {
     }
 
     /// Title and "artist, time" of a file.
-    fn name_of(&self, path: &Path) -> (String, String) {
+    pub(super) fn name_of(&self, path: &Path) -> (String, String) {
         match self.by_path.get(path).map(|i| &self.index.tracks[*i]) {
             Some(t) => (
                 t.title.clone(),
@@ -196,68 +196,38 @@ impl App {
             (s.queue.list().len(), s.queue.now())
         };
         let title = format!("Queue   {len}");
-        let (mut jump, mut remove, mut shift) = (None, None, None);
+        let (mut wish, mut save) = (library::Wish::default(), false);
         section(
             ui,
             &title,
-            |_| {},
+            |ui| save = ui.key("Save as playlist").clicked(),
             |ui| {
                 ui.set_height(full - if th().simple { 52.0 } else { 42.0 });
-                ui.spacing_mut().item_spacing.y = 0.0;
-                let height = ui.spacing().interact_size.y + 2.0;
-                let area = egui::ScrollArea::vertical().auto_shrink([false; 2]);
-                area.show_rows(ui, height, len, |ui, rows| {
-                    let paths: Vec<PathBuf> = {
-                        let s = self.playing.state();
-                        let list = s.queue.list();
-                        rows.clone().filter_map(|i| list.get(i).cloned()).collect()
-                    };
-                    let top = ui.cursor().top();
-                    for (i, path) in rows.clone().zip(&paths) {
-                        let (name, details) = self.name_of(path);
-                        let r = widgets::row(ui, &name, &details, now == Some(i));
-                        let r = r.interact(egui::Sense::click_and_drag());
-                        if r.double_clicked() {
-                            jump = Some(i);
-                        }
-                        if let (true, Some(p)) =
-                            (r.dragged() || r.drag_stopped(), r.interact_pointer_pos())
-                        {
-                            let to = rows.start as f32 + (p.y - top) / height;
-                            let to = (to.max(0.0) as usize).min(len - 1);
-                            let y = top + (to - rows.start.min(to)) as f32 * height;
-                            let y = if to > i { y + height } else { y };
-                            let line = egui::Stroke::new(2.0, th().song);
-                            ui.painter().hline(r.rect.x_range(), y, line);
-                            if r.drag_stopped() {
-                                shift = Some((i, to));
-                            }
-                        }
-                        r.context_menu(|ui| {
-                            if ui.button("Play").clicked() {
-                                jump = Some(i);
-                                ui.close_menu();
-                            }
-                            if ui.button("Remove").clicked() {
-                                remove = Some(i);
-                                ui.close_menu();
-                            }
-                        });
-                    }
+                wish = self.path_list(ui, len, now, |rows| {
+                    let s = self.playing.state();
+                    let list = s.queue.list();
+                    list.get(rows).map(<[_]>::to_vec).unwrap_or_default()
                 });
             },
         );
-        if let Some((a, b)) = shift {
+        if let Some((a, b)) = wish.shift {
             self.playing.state().queue.shift(a, b);
         }
-        if let Some(i) = remove {
+        if let Some(i) = wish.remove {
             self.playing.state().queue.remove(i);
         }
-        if let Some(i) = jump {
+        if let Some(i) = wish.play {
             let path = self.playing.state().queue.jump(i).map(Path::to_path_buf);
             if let Some(p) = path {
                 self.playing.open(p, true);
             }
+        }
+        if save {
+            let s = self.playing.state();
+            let list = s.queue.list().iter();
+            let paths: Vec<String> = list.map(|p| p.to_string_lossy().into_owned()).collect();
+            drop(s);
+            self.new_playlist(&paths);
         }
     }
 

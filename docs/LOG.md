@@ -4,6 +4,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Library: albums, artists, playlists, sorting
+
+**What:** the library shows songs, albums (a wall of covers), artists and playlists. Columns sort with a click. An album or artist has a page of its own with Play and Shuffle. Playlists can be made from anything with a right-click, reordered by dragging, renamed, and read from and written to M3U files. The queue can be kept as a playlist.
+
+**Why:** Phase 5.2.
+
+**How:** tags for the album artist, disc and track number are now read, so albums play in their order. An existing library gets the new columns by itself, and every file is read once more; notes, scores and lyrics are not touched. New files are read several at a time. Covers are read on a thread of their own, only when they come into view.
+
+**Result:** on 79 real songs, the wall takes 0.41 ms a frame and the sorted list 0.65 ms. A test adds a folder, sorts it, makes a playlist, adds to it and reorders it by dragging.
+
+**Not tested:** a library of many thousands of songs, the file windows for import and export (reading and writing M3U itself is tested), files from other players.
+
 ### A Player with a queue
 
 **What:** a Player screen with the large cover, lyrics that follow the song (click a line to go there), a queue (double-click, drag to reorder, right-click to remove), shuffle, repeat, next and previous, and the equaliser. A double-click in the library plays that track and then the rest of the list; right-click for "Play next" and "Add to queue". Settings > Playback has fading and equal loudness. Media keys work, and Windows' own controls show the song. N and B go to the next and previous song.

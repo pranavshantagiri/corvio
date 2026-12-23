@@ -23,6 +23,9 @@ pub struct TrackMeta {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
+    pub album_artist: Option<String>,
+    /// Place on the album: 1000 for each disc, plus the track.
+    pub number: i64,
     /// Lyrics embedded in the tags (ID3 USLT, Vorbis LYRICS/UNSYNCEDLYRICS,
     /// MP4 ©lyr). May be LRC-formatted.
     pub lyrics: Option<String>,
@@ -75,12 +78,27 @@ fn read_meta_native(path: &Path) -> Result<(TrackMeta, Option<f64>)> {
     Ok((meta, duration))
 }
 
+/// "3/12" is 3.
+fn first_number(s: &str) -> i64 {
+    let s = s.trim();
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    s[..end].parse().unwrap_or(0).min(999)
+}
+
 fn apply_tags(meta: &mut TrackMeta, rev: &symphonia::core::meta::MetadataRevision) {
     for tag in rev.tags() {
         match tag.std_key {
             Some(StandardTagKey::TrackTitle) => meta.title = Some(tag.value.to_string()),
             Some(StandardTagKey::Artist) => meta.artist = Some(tag.value.to_string()),
             Some(StandardTagKey::Album) => meta.album = Some(tag.value.to_string()),
+            Some(StandardTagKey::AlbumArtist) => meta.album_artist = Some(tag.value.to_string()),
+            Some(StandardTagKey::TrackNumber) => {
+                meta.number = meta.number / 1000 * 1000 + first_number(&tag.value.to_string());
+            }
+            Some(StandardTagKey::DiscNumber) => {
+                let disc = first_number(&tag.value.to_string());
+                meta.number = disc * 1000 + meta.number % 1000;
+            }
             Some(StandardTagKey::Lyrics) => meta.lyrics = Some(tag.value.to_string()),
             _ => {
                 let k = tag.key.to_ascii_uppercase();

@@ -4,7 +4,7 @@
 //!
 //! `CORVIO_STEPS="click:Sing;wait:1;shot:sing" cargo test look -- --ignored --nocapture`
 //! writes `sing.png` into `target/look`. Steps, separated by `;`:
-//! `open:file or folder`, `click:name`, `right:name`, `tap:x,y`, `drag:x,y,x,y`, `wheel:x,y,by`,
+//! `music:folder` (into the library), `open:file or folder`, `double:name`, `click:name`, `right:name`, `tap:x,y`, `drag:x,y,x,y`, `wheel:x,y,by`,
 //! `key:name`, `hold:key,ms`, `type:text`, `wait:secs`, `size:w,h`,
 //! `text:part` (prints matching labels), `cost:secs`, `shot:file`.
 
@@ -32,10 +32,26 @@ pub fn data_dir() -> PathBuf {
             let name = format!("corvio-test-{}-{n}", std::process::id());
             let dir = std::env::temp_dir().join(name);
             let _ = std::fs::create_dir_all(&dir);
+            clear_old();
             dir
         };
     }
     DIR.with(Clone::clone)
+}
+
+/// Take away what runs of more than an hour ago left behind.
+fn clear_old() {
+    let Ok(all) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for f in all.flatten() {
+        let ours = f.file_name().to_string_lossy().starts_with("corvio-test-");
+        let made = f.metadata().and_then(|m| m.modified()).ok();
+        let old = made.and_then(|t| t.elapsed().ok());
+        if ours && old.is_some_and(|t| t.as_secs() > 3600) {
+            let _ = std::fs::remove_dir_all(f.path());
+        }
+    }
 }
 
 impl Look<'_> {
@@ -176,6 +192,14 @@ impl Look<'_> {
                         }
                     }
                 }
+                "music" => {
+                    self.app.state_mut().add_music(arg.as_ref());
+                    self.wait(1.0);
+                }
+                "double" => {
+                    self.click(arg);
+                    self.click(arg);
+                }
                 "click" if !self.click(arg) => println!("MISSING {arg}"),
                 "right" if !self.click_with(arg, PointerButton::Secondary) => {
                     println!("MISSING {arg}");
@@ -274,21 +298,59 @@ fn every_screen_opens() {
     }
 }
 
-#[test]
-fn the_queue_plays_on_by_itself() {
-    use crate::playing::Press;
-    use corvio_core::{audio::buffer::AudioBuffer, practice::take::write_wav, queue::Repeat};
-    let mut look = Look::new();
-    let dir = data_dir();
-    let mut files = Vec::new();
-    for (i, secs) in [1.2f32, 1.2, 30.0].into_iter().enumerate() {
-        let hz = 200.0 * (i + 1) as f32;
-        let turn = std::f32::consts::TAU * hz / 22_050.0;
+/// "Song 0", "Song 1"... of these lengths in seconds, by "Tester".
+fn tones(dir: &std::path::Path, secs: &[f32]) -> Vec<PathBuf> {
+    use corvio_core::{audio::buffer::AudioBuffer, practice::take::write_wav};
+    let song = |(i, secs): (usize, &f32)| {
+        let turn = std::f32::consts::TAU * 200.0 * (i + 1) as f32 / 22_050.0;
         let x = (0..(22_050.0 * secs) as usize).map(|n| (turn * n as f32).sin() * 0.3);
         let file = dir.join(format!("Tester - Song {i}.wav"));
         write_wav(&file, &AudioBuffer::mono(22_050, x.collect())).unwrap();
-        files.push(file);
-    }
+        file
+    };
+    secs.iter().enumerate().map(song).collect()
+}
+
+#[test]
+fn library_sorts_and_keeps_playlists() {
+    let mut look = Look::new();
+    let dir = data_dir().join("Music");
+    std::fs::create_dir_all(&dir).unwrap();
+    tones(&dir, &[3.0, 1.0, 2.0]);
+    look.app.state_mut().add_music(&dir);
+    look.click("Library");
+    // egui takes two quick clicks for a double-click, wherever they are.
+    look.wait(0.35);
+    assert!(look.click("Song 2"), "the folder was not read");
+    let order = |l: &Look| {
+        let mut all = l.names(|n| n.starts_with("Song "));
+        all.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+        all.dedup_by(|a, b| a.0 == b.0);
+        all.into_iter().map(|a| a.0).collect::<Vec<_>>()
+    };
+    assert!(look.click("Sort by Time"));
+    look.wait(0.05);
+    assert_eq!(order(&look), ["Song 1", "Song 2", "Song 0"]);
+    look.run("right:Song 2;click:Add to playlist;click:New playlist;wait:0.1");
+    look.run("type:Evening;click:Save;wait:0.05");
+    assert!(look.shows("Evening") && look.shows("Song 2") && !look.shows("Song 1"));
+    look.run("click:Songs;right:Song 0;click:Add to playlist;click:Evening");
+    look.run("click:Playlists;click:Evening;wait:0.05");
+    assert_eq!(order(&look), ["Song 2", "Song 0"]);
+    // Drag the second above the first.
+    let at = |l: &Look, name: &str| l.names(|n| n == name)[0].1;
+    let (from, to) = (at(&look, "Song 0"), at(&look, "Song 2"));
+    look.drag(from, to);
+    assert_eq!(order(&look), ["Song 0", "Song 2"]);
+}
+
+#[test]
+fn the_queue_plays_on_by_itself() {
+    use crate::playing::Press;
+    use corvio_core::queue::Repeat;
+    let mut look = Look::new();
+    let dir = data_dir();
+    let mut files = tones(&dir, &[1.2, 1.2, 30.0]);
     let broken = dir.join("Tester - Broken.wav");
     std::fs::write(&broken, b"nothing").unwrap();
     files.insert(1, broken);

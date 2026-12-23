@@ -126,6 +126,13 @@ CREATE TABLE IF NOT EXISTS tracks (
     size     INTEGER NOT NULL,
     modified INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS playlists (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+    list INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    place INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    PRIMARY KEY (list, place)
+);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 "#;
 
@@ -174,6 +181,17 @@ impl Store {
         // The library scan writes from its own connection.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(SCHEMA)?;
+        // Libraries from before December 2026 don't know these two. Every file
+        // is read once more to fill them in.
+        if conn.prepare("SELECT number FROM tracks LIMIT 0").is_err() {
+            conn.execute_batch(
+                "BEGIN;
+                 ALTER TABLE tracks ADD COLUMN album_artist TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE tracks ADD COLUMN number INTEGER NOT NULL DEFAULT 0;
+                 UPDATE tracks SET modified = 0;
+                 COMMIT;",
+            )?;
+        }
         Ok(Self { conn })
     }
 
@@ -355,8 +373,9 @@ impl Store {
 
     pub fn tracks(&self) -> Result<Vec<TrackRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT path, title, artist, album, duration, size, modified FROM tracks
-             ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, path COLLATE NOCASE",
+            "SELECT path, title, artist, album, duration, size, modified, album_artist, number
+             FROM tracks
+             ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, number, path COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(TrackRow {
@@ -367,6 +386,8 @@ impl Store {
                 duration: r.get(4)?,
                 size: r.get(5)?,
                 modified: r.get(6)?,
+                album_artist: r.get(7)?,
+                number: r.get(8)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -376,9 +397,9 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         for t in tracks {
             self.conn.execute(
-                "INSERT OR REPLACE INTO tracks (path, title, artist, album, duration, size, modified)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![t.path, t.title, t.artist, t.album, t.duration, t.size, t.modified],
+                "INSERT OR REPLACE INTO tracks (path, title, artist, album, duration, size, modified, album_artist, number)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![t.path, t.title, t.artist, t.album, t.duration, t.size, t.modified, t.album_artist, t.number],
             )?;
         }
         Ok(tx.commit()?)
@@ -391,6 +412,54 @@ impl Store {
                 .execute("DELETE FROM tracks WHERE path = ?1", [p])?;
         }
         Ok(tx.commit()?)
+    }
+
+    pub fn playlists(&self) -> Result<Vec<(i64, String)>> {
+        let sql = "SELECT id, name FROM playlists ORDER BY name COLLATE NOCASE";
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn playlist(&self, id: i64) -> Result<Vec<String>> {
+        let sql = "SELECT path FROM playlist_tracks WHERE list = ?1 ORDER BY place";
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map([id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn add_playlist(&self, name: &str) -> Result<i64> {
+        self.conn
+            .execute("INSERT INTO playlists (name) VALUES (?1)", [name])?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn rename_playlist(&self, id: i64, name: &str) -> Result<()> {
+        let sql = "UPDATE playlists SET name = ?2 WHERE id = ?1";
+        self.conn.execute(sql, params![id, name])?;
+        Ok(())
+    }
+
+    /// Replace what is in the list.
+    pub fn set_playlist(&self, id: i64, paths: &[String]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        self.conn
+            .execute("DELETE FROM playlist_tracks WHERE list = ?1", [id])?;
+        let mut add = self
+            .conn
+            .prepare("INSERT INTO playlist_tracks (list, place, path) VALUES (?1, ?2, ?3)")?;
+        for (i, p) in paths.iter().enumerate() {
+            add.execute(params![id, i as i64, p])?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// The list only; the songs stay.
+    pub fn delete_playlist(&self, id: i64) -> Result<()> {
+        self.set_playlist(id, &[])?;
+        self.conn
+            .execute("DELETE FROM playlists WHERE id = ?1", [id])?;
+        Ok(())
     }
 
     pub fn lyrics(&self, id: SongId) -> Result<Option<String>> {
@@ -715,5 +784,30 @@ mod tests {
 
         st.set_setting("dict", "/d.jsonl").unwrap();
         assert_eq!(st.setting("dict").unwrap().as_deref(), Some("/d.jsonl"));
+    }
+
+    #[test]
+    fn playlists_keep_their_order() {
+        let st = Store::open_in_memory().unwrap();
+        let id = st.add_playlist("Evening").unwrap();
+        let paths = ["b", "a", "b"].map(String::from);
+        st.set_playlist(id, &paths).unwrap();
+        assert_eq!(st.playlist(id).unwrap(), paths);
+        st.rename_playlist(id, "Night").unwrap();
+        assert_eq!(st.playlists().unwrap(), [(id, "Night".to_string())]);
+        st.delete_playlist(id).unwrap();
+        assert!(st.playlists().unwrap().is_empty());
+        assert!(st.playlist(id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_old_library_gets_the_new_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        let sql = "INSERT INTO tracks VALUES ('p', 't', 'a', 'l', 1.0, 5, 6)";
+        conn.execute(sql, []).unwrap();
+        let st = Store::init(conn).unwrap();
+        let t = &st.tracks().unwrap()[0];
+        assert_eq!((t.title.as_str(), t.number, t.modified), ("t", 0, 0));
     }
 }
