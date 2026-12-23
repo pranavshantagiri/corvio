@@ -4,6 +4,14 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Put words and the headphone delay right by hand
+- **What:** in Learn, drag the start or end of a word, or press "Tap words" and hold Space for each word at half speed. Both are saved with the lyrics; "Reset words" gives the line back to the word finder. Settings > Sound > "Tap along to a click" finds the headphone delay. A word sung on several notes is drawn as joined bars, with gaps where the voice pauses.
+- **Why:** the rest of 2.1, 2.4 and 2.5. The finder is wrong at times, and Bluetooth delay cannot be measured by the computer.
+- **Decided:** the delay is the middle of nine taps, after three to find the beat. Uneven taps change nothing. Lines that were not touched keep their words while the finder works again.
+- **Failed first:** Space did nothing if a button still had the focus.
+- **Checked:** tests; in the app both edges of words moved and were saved, five words were tapped and saved, and taps on a steady clock gave a delay. 
+- **Not tested:** real Bluetooth headphones and a real person's taps.
+
 ### Lyrics can say when a word ends
 - **What:** a time after a word in the lyrics now ends that word, and is written back. Before, only starts were kept.
 - **Also fixed:** saving word times put spaces between words in languages that have none.

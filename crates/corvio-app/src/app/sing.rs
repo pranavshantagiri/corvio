@@ -147,8 +147,15 @@ impl App {
         }
         if self.map.made_from != self.lyrics.lines {
             let lines = self.lyrics.lines.clone();
-            let quick = lines.iter().map(|l| coach::word_ticks(l, &s.vocal_env));
-            self.map.set_words(quick.collect());
+            // Lines that did not change keep what was found for them.
+            let quick = lines.iter().enumerate().map(|(i, l)| {
+                if self.map.made_from.get(i) == Some(l) {
+                    return self.map.unit(i, i);
+                }
+                coach::word_ticks(l, &s.vocal_env)
+            });
+            let quick = quick.collect();
+            self.map.set_words(quick);
             // One at a time: while lines are being tapped in, they change
             // faster than the finder works.
             let timed = lines.iter().any(|l| l.start.is_some());

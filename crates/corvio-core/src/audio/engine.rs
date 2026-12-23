@@ -446,10 +446,9 @@ impl Renderer {
                 rate: (last - first) / secs.max(1e-6),
                 heard: now + delay,
             });
-            self.status
-                .delay
-                .store((delay as f32).to_bits(), Ordering::Relaxed);
         }
+        let delay = (delay as f32).to_bits();
+        self.status.delay.store(delay, Ordering::Relaxed);
         self.status.playing.store(self.running, Ordering::Relaxed);
         self.status.peak.store(peak.to_bits(), Ordering::Relaxed);
     }

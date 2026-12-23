@@ -794,16 +794,11 @@ impl App {
             cue,
             flat,
             marks,
+            notes: &self.map.notes,
+            free: self.practice.is_none() && self.word_taps.is_none(),
         };
-        let hit = widgets::lane(ui, &lane, size);
-        // Hear one word, and its note.
-        let word = hit.and_then(|i| self.lane.words.get(i)).cloned();
-        if let Some(w) = word.filter(|_| self.practice.is_none()) {
-            self.send(Command::PlayRegion(Region {
-                start: self.secs_to_frame(w.start),
-                end: self.secs_to_frame(w.end),
-                mode: RegionMode::Once,
-            }));
+        if let Some(t) = widgets::lane(ui, &lane, size) {
+            self.touch_word(t);
         }
     }
 
@@ -904,6 +899,25 @@ impl App {
             }
             if ui.add(Key::new("Loop at 50%").min_size(size)).clicked() {
                 self.slow_loop_line(i);
+            }
+            if ui
+                .add(Key::new("Tap words").min_size(size))
+                .on_hover_text("At half speed: hold Space for each word")
+                .clicked()
+            {
+                self.start_word_taps(i);
+            }
+            let own = self
+                .lyrics
+                .lines
+                .get(i)
+                .is_some_and(|l| !l.words.is_empty());
+            if ui
+                .add_enabled(own, Key::new("Reset words").min_size(size))
+                .on_hover_text("Find the times of this line's words again")
+                .clicked()
+            {
+                self.forget_words(i);
             }
             ui.add_space(10.0);
             ui.switch(&mut self.set.auto_next, "Auto-next")

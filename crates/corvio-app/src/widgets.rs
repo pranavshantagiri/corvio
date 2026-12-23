@@ -114,6 +114,7 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
     };
     let round = if th().simple { half } else { 2.0 };
     let from = m.notes.partition_point(|n| n.end < t0);
+    let mut last: Option<Note> = None;
     for n in m.notes[from..].iter().take_while(|n| n.start < t1) {
         let y = y_of((n.midi + m.key) as f32);
         let bar = Rect::from_x_y_ranges(
@@ -133,6 +134,16 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
             (false, false) if busy => (bar, th().song),
             (false, false) => (bar, th().song.gamma_multiply(0.65)),
         };
+        // Sung in one breath within a word: joined.
+        let same_word = |p: &Note| {
+            let next = m.words.partition_point(|w| w.start <= p.end - 0.05);
+            m.words.get(next).is_none_or(|w| w.start > n.start + 0.05)
+        };
+        if let Some(p) = last.filter(|p| n.start - p.end < LINKED && same_word(p)) {
+            let ys = [y_of((p.midi + m.key) as f32), y];
+            link(&painter, [x_of(p.end) - 1.0, x_of(n.start) + 1.0], ys, fill);
+        }
+        last = Some(*n);
         if m.note_edge {
             painter.rect_filled(bar.expand(2.5), round + 2.5, th().well);
         }
@@ -550,12 +561,39 @@ pub struct Lane<'a> {
     pub flat: bool,
     /// How the last try went, word by word.
     pub marks: Option<&'a Timing>,
+    /// The song's melody; a word can move through several notes.
+    pub notes: &'a [Note],
+    /// Words may be moved by hand.
+    pub free: bool,
 }
 
-/// One line of the song up close: each word under its tick, with its note.
-/// Returns the word that was clicked.
-pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<usize> {
-    let (resp, painter) = ui.allocate_painter(size, Sense::click());
+/// Notes of one word closer than this are sung in one breath.
+const LINKED: f64 = 0.08;
+
+/// Joins two notes of one word: from the end of one to the start of the next.
+fn link(p: &egui::Painter, x: [f32; 2], y: [f32; 2], color: Color32) {
+    let mid = (x[0] + x[1]) * 0.5;
+    let r = Rect::from_two_pos(Pos2::new(mid, y[0]), Pos2::new(mid, y[1]));
+    p.rect_filled(r.expand2(Vec2::new(1.5, 0.0)), 0.0, color);
+    for (a, y) in x.into_iter().zip(y) {
+        let r = Rect::from_two_pos(Pos2::new(a, y), Pos2::new(mid, y));
+        p.rect_filled(r.expand(1.5), 0.0, color);
+    }
+}
+
+/// What a hand did to a word in the lane.
+pub enum WordTouch {
+    /// Clicked it.
+    Hear(usize),
+    /// Moving the word's start (false) or end (true) to this time.
+    Edge(usize, bool, f64),
+    /// Let go of an edge.
+    Done,
+}
+
+/// One line of the song up close: each word under its tick, with its notes.
+pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<WordTouch> {
+    let (resp, painter) = ui.allocate_painter(size, Sense::click_and_drag());
     let rect = resp.rect;
     painter.rect_filled(rect, th().corner, th().well);
     if l.words.is_empty() || l.end <= l.start {
@@ -573,7 +611,30 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<usize> {
     let (tick_y, word_y) = (rect.bottom() - 34.0, rect.bottom() - 16.0);
     let (top, bottom) = (rect.top() + 18.0, tick_y - 8.0);
 
-    let notes = l.words.iter().filter_map(|w| w.note);
+    // The notes a word moves through, cut to the word.
+    let sung = |w: &WordTick| -> Vec<Note> {
+        if l.flat {
+            return Vec::new();
+        }
+        let from = l.notes.partition_point(|n| n.end <= w.start + 0.03);
+        let own = l.notes[from..]
+            .iter()
+            .take_while(|n| n.start < w.end - 0.03);
+        own.map(|n| Note {
+            start: n.start.max(w.start),
+            end: n.end.min(w.end),
+            midi: n.midi,
+        })
+        .collect()
+    };
+    let sung: Vec<Vec<Note>> = l.words.iter().map(sung).collect();
+    let notes = l
+        .words
+        .iter()
+        .zip(&sung)
+        .filter(|(_, s)| s.is_empty())
+        .filter_map(|(w, _)| w.note)
+        .chain(sung.iter().flatten().map(|n| n.midi));
     let lo = notes.clone().min().unwrap_or(0);
     let hi = notes.max().unwrap_or(0);
     let y_of = |n: Option<i32>| match n {
@@ -610,6 +671,28 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<usize> {
         free_x = at + g.size().x + 5.0;
         painter.galley(Pos2::new(at, word_y - g.size().y * 0.5), g, color);
 
+        for (k, n) in sung[i].iter().enumerate() {
+            let y = y_of(Some(n.midi));
+            let (a, b) = (x_of(n.start), x_of(n.end));
+            let bar = Rect::from_x_y_ranges(a..=b.max(a + 3.0), y - 5.0..=y + 5.0);
+            painter.rect_filled(bar, 2.0, color);
+            let before = k.checked_sub(1).map(|k| sung[i][k]);
+            if let Some(p) = before.filter(|p| n.start - p.end < LINKED) {
+                link(&painter, [x_of(p.end), a], [y_of(Some(p.midi)), y], color);
+            }
+            if before.is_none_or(|p| p.midi != n.midi) {
+                painter.text(
+                    Pos2::new(a, y - 6.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    note_name(n.midi + l.transpose),
+                    small.clone(),
+                    weak,
+                );
+            }
+        }
+        if !sung[i].is_empty() {
+            continue;
+        }
         let y = y_of(w.note);
         let bar = Rect::from_min_max(
             Pos2::new(x, y - 5.0),
@@ -669,13 +752,53 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<usize> {
             Stroke::new(2.0, th().lit),
         );
     }
-    let x = resp.hover_pos()?.x;
+    if !l.free {
+        return None;
+    }
+    // An edge, once taken, stays in the hand.
+    let id = resp.id.with("edge");
+    let edge = |x: f32| {
+        l.words.iter().enumerate().find_map(|(i, w)| {
+            let (a, b) = (x_of(w.start), x_of(w.end));
+            let near = (b - a).min(24.0) * 0.3;
+            // Where two words touch, each side has its own edge.
+            let out = |other: Option<f32>| other.map_or(6.0, |o| (o * 0.5).clamp(0.0, 6.0));
+            let before = i.checked_sub(1).map(|p| a - x_of(l.words[p].end));
+            let after = l.words.get(i + 1).map(|n| x_of(n.start) - b);
+            if x >= a - out(before) && x < a + near {
+                return Some((i, false));
+            }
+            (x >= b - near && x < b + out(after)).then_some((i, true))
+        })
+    };
+    let held: Option<(usize, bool)> = ui.data(|d| d.get_temp(id)).flatten();
+    if resp.drag_started() {
+        let from = ui.input(|i| i.pointer.press_origin());
+        let took = from.and_then(|p| edge(p.x));
+        ui.data_mut(|d| d.insert_temp(id, took));
+        return None;
+    }
+    if resp.drag_stopped() {
+        ui.data_mut(|d| d.insert_temp(id, None::<(usize, bool)>));
+        return held.map(|_| WordTouch::Done);
+    }
+    let x = resp.interact_pointer_pos().or(resp.hover_pos())?.x;
+    if let (Some((i, end)), true) = (held, resp.dragged()) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        let at = t0 + ((x - rect.left()) / rect.width()) as f64 * (t1 - t0);
+        return Some(WordTouch::Edge(i, end, at));
+    }
+    if edge(x).is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
     let i = l
         .words
         .iter()
         .position(|w| x >= x_of(w.start) && x < x_of(w.end))?;
-    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    resp.clicked().then_some(i)
+    if edge(x).is_none() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked().then_some(WordTouch::Hear(i))
 }
 
 /// Background of a list row: striped, hovered or selected.

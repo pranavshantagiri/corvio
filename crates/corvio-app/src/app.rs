@@ -36,6 +36,7 @@ use crate::settings::Settings;
 use crate::theme::{self, th, Theme};
 use crate::widgets::{self, fmt_time};
 
+mod by_hand;
 mod options;
 mod screen;
 mod sing;
@@ -168,6 +169,8 @@ pub struct App {
     paste_open: bool,
     paste_text: String,
     tap_sync: Option<usize>,
+    word_taps: Option<by_hand::WordTaps>,
+    delay_taps: Option<by_hand::DelayTaps>,
 
     lookup_word: Option<String>,
     note_kind: String,
@@ -453,6 +456,8 @@ impl App {
             paste_open: false,
             paste_text: String::new(),
             tap_sync: None,
+            word_taps: None,
+            delay_taps: None,
             lookup_word: None,
             note_kind: ANNOTATION_KINDS[0].to_string(),
             note_word: String::new(),
@@ -724,6 +729,7 @@ impl App {
         self.start_song_map();
         self.selected = self.pending_select.take();
         self.tap_sync = None;
+        self.word_taps = None;
         self.last_score = None;
         self.lookup_word = None;
         self.last_results.clear();
@@ -1382,6 +1388,16 @@ impl App {
         if self.keys.0 != self.set.keys {
             self.keys = (self.set.keys.clone(), Keys::parse(&self.set.keys));
         }
+        // Space belongs to the taps, whatever has the focus.
+        if self.delay_taps.is_some() {
+            if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+                self.tap_delay();
+            }
+            return;
+        }
+        if self.word_taps.is_some() {
+            return self.tick_word_taps(ctx);
+        }
         let typing = ctx.wants_keyboard_input();
         let acts = self.keys.1.pressed(ctx, typing);
         if typing {
@@ -1578,6 +1594,7 @@ impl eframe::App for App {
         self.poll_background();
         self.update_song_map();
         self.tick_singing();
+        self.tick_delay_taps();
         if self.scrub.is_some() && !ctx.input(|i| i.pointer.any_down()) {
             self.end_scrub();
         }
@@ -1642,7 +1659,9 @@ impl eframe::App for App {
         let singing = self.practice.is_some()
             || self.singing.is_some()
             || self.checking.is_some()
-            || self.tap_sync.is_some();
+            || self.tap_sync.is_some()
+            || self.word_taps.is_some()
+            || self.delay_taps.is_some();
         let waiting = self.loading.is_some()
             || self.map.busy()
             || self.lyrics_rx.is_some()
@@ -2738,7 +2757,10 @@ impl App {
                 None => return,
             },
             // Between lines, stay on the last one shown.
-            None => playing.or(self.selected).map_or((0, 0), |i| (i, i)),
+            None => match &self.word_taps {
+                Some(t) => (t.line, t.line),
+                None => playing.or(self.selected).map_or((0, 0), |i| (i, i)),
+            },
         };
         let (Some((start, _)), Some((_, end))) = (self.lyrics.span(a), self.lyrics.span(b)) else {
             self.lane = LaneState::default();
