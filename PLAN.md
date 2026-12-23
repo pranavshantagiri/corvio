@@ -56,8 +56,8 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Spelling rules for English, French, German, Spanish; letters alone for the rest
 - [x] Cope with inexact line times
 - [x] Repeated words learn a sound of their own
-- [ ] Dense band recordings, where the finder still settles on wrong answers
-- [ ] Confidence per word
+- [ ] Dense band recordings, where the finder still settles on wrong answers (80% of all words within 0.3 s; the aim is 85%)
+- [x] Confidence per word
 ### 2.4 Held words
 - [x] Find when the voice lets go of a word
 - [ ] Letting go within 0.10 s (now 0.23 s)

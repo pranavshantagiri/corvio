@@ -77,6 +77,7 @@ fn main() -> anyhow::Result<()> {
                     end,
                     text: "la".into(),
                     estimated: false,
+                    sure: 1.0,
                     note: None,
                 })
                 .collect();

@@ -181,6 +181,8 @@ pub struct Placed {
     pub start: f64,
     /// When the voice lets go of the word.
     pub end: f64,
+    /// How many of the separate searches put it here, 0 to 1.
+    pub sure: f32,
 }
 
 /// What was found by trying values on the French, German and Spanish songs
@@ -211,6 +213,8 @@ pub struct Tuning {
     pub late: f32,
     /// Singing speeds to start from.
     pub starts: f32,
+    /// Above 0: the searches vote on each line.
+    pub vote: f32,
     /// Seconds before its time that a line may begin.
     pub early: f32,
     /// How much quieter than itself a word must get to be over.
@@ -237,6 +241,7 @@ impl Default for Tuning {
             gaps: 3.0,
             late: 1.0,
             starts: 3.0,
+            vote: 1.0,
             early: 0.2,
             drop: 1.0,
         }
@@ -418,7 +423,11 @@ pub fn release(start: f64, limit: f64, voice: &Voice) -> f64 {
     // Enough of the word to know how loud it is.
     let end = (start + 0.25).min(limit);
     let_go(
-        &Placed { start, end },
+        &Placed {
+            start,
+            end,
+            sure: 1.0,
+        },
         limit,
         &voice.loud,
         Tuning::default().drop,
@@ -591,7 +600,7 @@ fn place(lines: &[Line], voice: &Voice, tune: &Tuning) -> Vec<Vec<Placed>> {
     const NEVER: f32 = 1e6;
     let rounds = tune.rounds as usize;
     let paces = [1.0, 0.7, 1.4, 0.5, 2.0];
-    let mut paths = paces[..(tune.starts as usize).clamp(1, 5)]
+    let tries: Vec<(f32, Vec<Vec<u16>>)> = paces[..(tune.starts as usize).clamp(1, 5)]
         .iter()
         .map(|&pace| {
             let mut paths = first_guess(pace);
@@ -601,9 +610,63 @@ fn place(lines: &[Line], voice: &Voice, tune: &Tuning) -> Vec<Vec<Placed>> {
             }
             (fit, paths)
         })
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|x| x.1)
-        .unwrap_or_default();
+        .collect();
+    let read = |paths: &[Vec<u16>]| -> Vec<Vec<Placed>> {
+        chains
+            .iter()
+            .zip(paths)
+            .zip(lines.iter().zip(&spans))
+            .map(|((chain, path), (line, span))| {
+                let mut out: Vec<Placed> = Vec::with_capacity(line.words.len());
+                for (i, &s) in path.iter().enumerate() {
+                    let s = &chain[s as usize];
+                    if s.kind.is_none() {
+                        continue;
+                    }
+                    let t = (span.0 + i) as f64 / RATE;
+                    while out.len() <= s.word {
+                        out.push(Placed {
+                            start: t,
+                            end: t,
+                            sure: 1.0,
+                        });
+                    }
+                    out[s.word].end = t + 1.0 / RATE;
+                }
+                let last = out.last().map_or(line.start, |w| w.end);
+                out.resize(
+                    line.words.len(),
+                    Placed {
+                        start: last,
+                        end: last,
+                        sure: 0.0,
+                    },
+                );
+                out
+            })
+            .collect()
+    };
+    let others: Vec<_> = tries.iter().map(|t| read(&t.1)).collect();
+    let best = tries.iter().max_by(|a, b| a.0.total_cmp(&b.0));
+    let mut paths = best.map(|x| x.1.clone()).unwrap_or_default();
+    // It takes about a hundred words for the vote to help.
+    let words: usize = lines.iter().map(|l| l.words.len()).sum();
+    if tune.vote > 0.0 && words >= 100 {
+        // Line by line, go on from the search that the others are closest to.
+        for (i, path) in paths.iter_mut().enumerate() {
+            let apart = |a: &Vec<Vec<Placed>>| -> f64 {
+                let off = |b: &Vec<Vec<Placed>>| -> f64 {
+                    let pairs = a[i].iter().zip(&b[i]);
+                    pairs.map(|(x, y)| (x.start - y.start).abs().min(1.0)).sum()
+                };
+                others.iter().map(off).sum()
+            };
+            let all = tries.iter().zip(&others).map(|(t, o)| (apart(o), t));
+            if let Some((_, t)) = all.min_by(|a, b| a.0.total_cmp(&b.0)) {
+                path.clone_from(&t.1[i]);
+            }
+        }
+    }
     for round in rounds / 2..rounds {
         // A word may only learn a sound of its own once it is roughly in
         // place. Any earlier and it learns its own mistake.
@@ -611,34 +674,16 @@ fn place(lines: &[Line], voice: &Voice, tune: &Tuning) -> Vec<Vec<Placed>> {
         improve(&mut paths, if settled { tune.own } else { NEVER });
     }
 
-    chains
-        .iter()
-        .zip(&paths)
-        .zip(lines.iter().zip(&spans))
-        .map(|((chain, path), (line, span))| {
-            let mut out: Vec<Placed> = Vec::with_capacity(line.words.len());
-            for (i, &s) in path.iter().enumerate() {
-                let s = &chain[s as usize];
-                if s.kind.is_none() {
-                    continue;
-                }
-                let t = (span.0 + i) as f64 / RATE;
-                while out.len() <= s.word {
-                    out.push(Placed { start: t, end: t });
-                }
-                out[s.word].end = t + 1.0 / RATE;
-            }
-            let last = out.last().map_or(line.start, |w| w.end);
-            out.resize(
-                line.words.len(),
-                Placed {
-                    start: last,
-                    end: last,
-                },
-            );
-            out
-        })
-        .collect()
+    let mut found = read(&paths);
+    // Searches that began differently and still agree are seldom all wrong.
+    for (i, line) in found.iter_mut().enumerate() {
+        for (k, w) in line.iter_mut().enumerate() {
+            let near = |o: &&Vec<Vec<Placed>>| (o[i][k].start - w.start).abs() < 0.15;
+            let agree = others.iter().filter(near).count();
+            w.sure *= agree as f32 / others.len().max(1) as f32;
+        }
+    }
+    found
 }
 
 fn best_path(

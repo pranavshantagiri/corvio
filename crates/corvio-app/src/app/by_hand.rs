@@ -296,6 +296,7 @@ mod tests {
             end,
             text: "x".into(),
             estimated: false,
+            sure: 1.0,
             note: None,
         };
         let mut w = [word(1.0, 2.0), word(2.0, 3.0), word(3.5, 4.0)];

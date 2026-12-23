@@ -30,6 +30,9 @@ pub struct WordTick {
     pub text: String,
     /// True when the time is a guess rather than taken from the lyrics.
     pub estimated: bool,
+    /// How much a guessed time can be trusted, 0 to 1. Of the words above
+    /// 0.9, nine in ten are within 0.3 s; below 0.5, half are.
+    pub sure: f32,
     /// Nearest MIDI note, only when the melody was tracked clearly.
     pub note: Option<i32>,
 }
@@ -89,6 +92,7 @@ pub fn word_ticks(line: &LyricLine, envelope: &[f32]) -> Vec<WordTick> {
         end,
         text,
         estimated,
+        sure: if estimated { 0.0 } else { 1.0 },
         note: None,
     };
     let mut out: Vec<WordTick> = if line.words.is_empty() {
@@ -120,10 +124,15 @@ pub fn word_ticks(line: &LyricLine, envelope: &[f32]) -> Vec<WordTick> {
 /// about a second, so run it in the background; `word_ticks` is the quick
 /// guess to show until then. Times that came with the lyrics are kept.
 pub fn find_words(lyrics: &[LyricLine], voice: &Voice) -> Vec<Vec<WordTick>> {
+    let guess = lyrics
+        .iter()
+        .any(|l| l.start.is_some() && l.words.is_empty());
     let lines: Vec<words::Line> = lyrics
         .iter()
         .map(|l| {
-            let timed = l.start.is_some() && l.end.is_some() && l.words.is_empty();
+            // Lines with word times of their own are still something to
+            // learn the singer's sounds from.
+            let timed = guess && l.start.is_some() && l.end.is_some();
             words::Line {
                 start: l.start.unwrap_or(0.0),
                 end: l.end.unwrap_or(0.0),
@@ -134,7 +143,7 @@ pub fn find_words(lyrics: &[LyricLine], voice: &Voice) -> Vec<Vec<WordTick>> {
     let found = words::find(&lines, voice, &words::Tuning::default());
     let each = lyrics.iter().zip(lines).zip(found);
     each.map(|((l, line), found)| {
-        if line.words.is_empty() {
+        if line.words.is_empty() || !l.words.is_empty() {
             let mut own = word_ticks(l, &[]);
             // Word times say when a word starts. The last one would seem to
             // last until the next line.
@@ -150,6 +159,7 @@ pub fn find_words(lyrics: &[LyricLine], voice: &Voice) -> Vec<Vec<WordTick>> {
             end: f.end.max(f.start + 0.05),
             text,
             estimated: true,
+            sure: f.sure,
             note: None,
         })
         .collect()

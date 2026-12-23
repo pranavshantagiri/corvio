@@ -23,6 +23,7 @@ struct Song {
 }
 
 struct Word {
+    sure: f32,
     group: String,
     song: String,
     first: bool,
@@ -183,6 +184,7 @@ fn check(h: &Heard, tune: Option<&Tuning>, jitter: f64) -> (Vec<Word>, usize) {
                     .map(|w| Placed {
                         start: w.start,
                         end: w.end,
+                        sure: 1.0,
                     })
                     .collect()
             })
@@ -218,6 +220,7 @@ fn check(h: &Heard, tune: Option<&Tuning>, jitter: f64) -> (Vec<Word>, usize) {
                 group: h.song.group.clone(),
                 song: h.song.audio.file_stem().unwrap().to_string_lossy().into(),
                 first: i == 0,
+                sure: guess.sure,
                 off: guess.start - s,
                 off_end: guess.end - e,
                 length: e - s,
@@ -332,6 +335,7 @@ fn fields(t: &mut Tuning) -> Vec<(&'static str, &mut f32)> {
         ("gaps", &mut t.gaps),
         ("late", &mut t.late),
         ("starts", &mut t.starts),
+        ("vote", &mut t.vote),
         ("early", &mut t.early),
         ("drop", &mut t.drop),
     ]
@@ -360,6 +364,12 @@ fn main() -> anyhow::Result<()> {
                 let set = set.map(|(k, v)| Ok((k.to_string(), v.parse()?)));
                 tries.push(set.collect::<anyhow::Result<_>>()?);
             }
+        } else if let Some(n) = arg.strip_prefix("lines=") {
+            // Only the start of each song: how little is enough?
+            let n: usize = n.parse()?;
+            songs
+                .iter_mut()
+                .for_each(|s: &mut Song| s.lines.truncate(n));
         } else if let Some((k, v)) = arg.split_once('=') {
             let v = v.parse()?;
             for (name, x) in fields(&mut tune) {
@@ -418,6 +428,7 @@ fn main() -> anyhow::Result<()> {
                 if !name.ends_with("rounds")
                     && name != "gaps"
                     && name != "starts"
+                    && name != "vote"
                     && name != "early"
                     && random() < 0.3
                 {
@@ -475,6 +486,16 @@ fn main() -> anyhow::Result<()> {
     let long = |w: &&Word| w.length >= 1.0;
     let held: Vec<_> = guessed.iter().copied().filter(long).collect();
     report("held 1 s or longer", &held);
+    // Does the finder know when it is wrong?
+    for (name, lo, hi) in [
+        ("sure", 0.99, 2.0),
+        ("half sure", 0.01, 0.99),
+        ("not sure", -1.0, 0.01),
+    ] {
+        let own = guessed.iter().copied();
+        let own: Vec<_> = own.filter(|w| (lo..hi).contains(&w.sure)).collect();
+        report(name, &own);
+    }
     let firsts: Vec<_> = words.iter().filter(|w| w.first).collect();
     report("first words", &firsts);
     let mut ends: Vec<f64> = words.iter().filter(long).map(|w| w.off_end.abs()).collect();

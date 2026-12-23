@@ -4,6 +4,15 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### The word finder says when it is not sure
+- **What:** every word now has a confidence, and in Learn a word with a doubtful time is drawn hollow. Word times are also a little better.
+- **How:** the finder searches three times, each from another guessed singing speed. Where the searches agree the word is nearly always right. For each line it now goes on from the search the others are closest to, instead of one search for the whole song.
+- **Result on 79 songs, 18197 words:** within 0.3 s 80% (was 78%), average error 0.25 s (was 0.27 s). The typical error stays 0.07 s. Words all searches agree on: 92% within 0.3 s. Words none agree on: 50%.
+- **Failed first:** on the 17-word demo the vote doubled the error. Cutting the 79 songs to 4, 8 and 16 lines showed that it helps only from about 100 words, so shorter songs do without.
+- **Also:** when one line is given back to the finder it now learns from the whole song, not from that line alone. `word_check` takes `lines=8` to look at short songs.
+- **Tried:** five searches: no better (80%, 0.25 s) and slower, so it stays at three.
+- **Not reached:** 85% within 0.3 s, and letting go of held words within 0.10 s (still 0.23 s). Loud English band songs hold most of the error.
+
 ### Put words and the headphone delay right by hand
 - **What:** in Learn, drag the start or end of a word, or press "Tap words" and hold Space for each word at half speed. Both are saved with the lyrics; "Reset words" gives the line back to the word finder. Settings > Sound > "Tap along to a click" finds the headphone delay. A word sung on several notes is drawn as joined bars, with gaps where the voice pauses.
 - **Why:** the rest of 2.1, 2.4 and 2.5. The finder is wrong at times, and Bluetooth delay cannot be measured by the computer.

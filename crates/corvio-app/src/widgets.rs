@@ -671,11 +671,20 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<WordTouch> {
         free_x = at + g.size().x + 5.0;
         painter.galley(Pos2::new(at, word_y - g.size().y * 0.5), g, color);
 
+        // Hollow: the word finder is not sure when this word is sung.
+        let block = |r: Rect, c: Color32| {
+            if w.sure < 0.5 {
+                let s = Stroke::new(1.5, c);
+                painter.rect_stroke(r, 2.0, s, egui::StrokeKind::Inside);
+            } else {
+                painter.rect_filled(r, 2.0, c);
+            }
+        };
         for (k, n) in sung[i].iter().enumerate() {
             let y = y_of(Some(n.midi));
             let (a, b) = (x_of(n.start), x_of(n.end));
             let bar = Rect::from_x_y_ranges(a..=b.max(a + 3.0), y - 5.0..=y + 5.0);
-            painter.rect_filled(bar, 2.0, color);
+            block(bar, color);
             let before = k.checked_sub(1).map(|k| sung[i][k]);
             if let Some(p) = before.filter(|p| n.start - p.end < LINKED) {
                 link(&painter, [x_of(p.end), a], [y_of(Some(p.midi)), y], color);
@@ -704,7 +713,7 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<WordTouch> {
         } else {
             color.gamma_multiply(0.3)
         };
-        painter.rect_filled(bar, 2.0, fill);
+        block(bar, fill);
         if let (Some(n), false) = (w.note, l.flat) {
             painter.text(
                 Pos2::new(x, y - 6.0),
@@ -798,7 +807,11 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<WordTouch> {
     if edge(x).is_none() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    resp.clicked().then_some(WordTouch::Hear(i))
+    let hit = resp.clicked();
+    if l.words[i].sure < 0.5 {
+        resp.on_hover_text("Time not certain");
+    }
+    hit.then_some(WordTouch::Hear(i))
 }
 
 /// Background of a list row: striped, hovered or selected.
