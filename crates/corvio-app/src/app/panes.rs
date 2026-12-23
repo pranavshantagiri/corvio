@@ -205,7 +205,7 @@ impl App {
                         }
                     }
                     Pane::Song => self.small_player(&mut ui),
-                    Pane::Lyrics => self.words_view(&mut ui, inside),
+                    Pane::Lyrics => self.words_view(&mut ui, inside, false),
                     Pane::Queue => self.queue_list(&mut ui),
                     Pane::Eq => self.eq_body(&mut ui),
                 }

@@ -236,6 +236,8 @@ pub struct App {
     checking: Option<LivePitch>,
     /// Line last scrolled to in the list.
     listed_line: Option<usize>,
+    /// Nothing but the lyrics, over the whole screen.
+    big_lyrics: bool,
     /// The last try in Learn and the lines it was for.
     last_score: Option<(AttemptScore, Unit)>,
 
@@ -521,6 +523,7 @@ impl App {
             only_me: false,
             checking: None,
             listed_line: None,
+            big_lyrics: false,
             scrub: None,
             ab: [None; 2],
             pads: [None; 8],
@@ -1541,6 +1544,14 @@ impl App {
                 self.tab = Tab::Settings;
                 return;
             }
+            Act::BigLyrics => {
+                let ok = self.song.is_some() && self.singing.is_none() && self.practice.is_none();
+                if ok {
+                    self.tab = Tab::Player;
+                    self.show_big(!self.big_lyrics);
+                }
+                return;
+            }
             Act::NextSong => return self.playing.press(Press::Next),
             Act::PreviousSong => return self.playing.press(Press::Previous),
             Act::Play if self.tab == Tab::Practice => return self.main_action(),
@@ -1697,6 +1708,15 @@ impl App {
             || self.word_taps.is_some()
             || self.delay_taps.is_some();
         self.playing.hold(busy);
+
+        if self.big_lyrics {
+            if self.song.is_some() && self.tab == Tab::Player {
+                self.big_screen(ctx);
+                self.save_settings(ctx);
+                return;
+            }
+            self.show_big(false);
+        }
 
         self.paint_picture(ctx);
         self.top_bar(ctx);

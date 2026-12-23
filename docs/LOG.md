@@ -4,6 +4,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Full-screen lyrics
+
+**What:** F11, or the button in the Player, fills the screen with the lyrics; a song without any shows its name. Moving the mouse brings up the waveform and the buttons. Escape or F11 ends it.
+
+**Why:** Phase 5.3.
+
+**Result:** working out a frame takes 0.33 ms. A test goes in and out of full screen.
+
+**Not tested:** a real full screen, or one on a second monitor.
+
 ### Lyrics saved by foobar2000
 
 **What:** songs without lyrics of their own also use what foobar2000's lyrics components saved. Those files are only read.

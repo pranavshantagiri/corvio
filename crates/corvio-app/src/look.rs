@@ -345,6 +345,21 @@ fn library_sorts_and_keeps_playlists() {
     assert_eq!(order(&look), ["Song 0", "Song 2"]);
 }
 
+#[test]
+fn full_screen_lyrics_come_and_go() {
+    let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo");
+    let demo = demo.join("Corvio Demo - Line by Line.wav");
+    let mut look = Look::new();
+    look.run(&format!("open:{};wait:1;click:Player", demo.display()));
+    assert!(look.shows("Library") && look.shows("Slowly line by line"));
+    look.run("key:F11;wait:0.1");
+    assert!(!look.shows("Library") && look.shows("Slowly line by line"));
+    look.run("key:Escape;wait:0.1");
+    assert!(look.shows("Library"));
+    look.run("click:Full screen;wait:0.1");
+    assert!(!look.shows("Library"));
+}
+
 /// Draws one small window, telling it that it is where it asked to be.
 struct OnePane(App, Pane);
 

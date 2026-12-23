@@ -100,7 +100,7 @@ impl App {
     /// Cover, names and lyrics.
     fn now_view(&mut self, ui: &mut egui::Ui) {
         let full = ui.available_height();
-        let (mut out, lyrics_out) = (None, self.popped(Pane::Lyrics));
+        let (mut out, mut big, lyrics_out) = (None, false, self.popped(Pane::Lyrics));
         section(
             ui,
             "Playing",
@@ -108,6 +108,7 @@ impl App {
                 if !lyrics_out {
                     Self::pop_key(ui, &mut out, Pane::Lyrics);
                 }
+                big = ui.key("Full screen").clicked();
             },
             |ui| {
                 let room = egui::vec2(
@@ -140,51 +141,128 @@ impl App {
                 let mut words = rect;
                 words.min.x = art.right() + 20.0;
                 if !lyrics_out {
-                    self.words_view(ui, words);
+                    self.words_view(ui, words, false);
                 }
             },
         );
+        if big {
+            self.show_big(true);
+        }
         if let Some(p) = out {
             self.pop_out(p);
         }
     }
 
+    pub(super) fn show_big(&mut self, on: bool) {
+        self.big_lyrics = on;
+        let full = egui::ViewportCommand::Fullscreen(on);
+        self.ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, full);
+    }
+
+    /// The whole screen for the lyrics. The mouse brings up the buttons.
+    pub(super) fn big_screen(&mut self, ctx: &egui::Context) {
+        let t = th();
+        let frame = egui::Frame::new().fill(t.panel);
+        egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+            let rect = ui.max_rect();
+            let song = self.song.as_ref().unwrap();
+            if let (Some(back), true) = (&song.backdrop, self.set.backdrop) {
+                let (w, h) = (rect.width(), rect.height());
+                let part = Vec2::new(w, h) / w.max(h) * 0.5;
+                let middle = egui::pos2(0.5, 0.5);
+                let uv = egui::Rect::from_min_max(middle - part, middle + part);
+                ui.painter().image(back.id(), rect, uv, Color32::WHITE);
+                let dark = t.panel.gamma_multiply(self.set.backdrop_dark as f32);
+                ui.painter().rect_filled(rect, 0.0, dark);
+            }
+            let side = rect.width() * 0.1;
+            let words = rect.shrink2(Vec2::new(side, 24.0));
+            if self.lyrics.lines.is_empty() {
+                let at = rect.center();
+                let line = |up: f32, text: &str, size: f32, color| {
+                    let font = widgets::lyric_font(size);
+                    let align = egui::Align2::CENTER_CENTER;
+                    ui.painter()
+                        .text(at + Vec2::new(0.0, up), align, text, font, color);
+                };
+                line(-24.0, &song.title, 48.0, t.text);
+                line(28.0, &song.artist, 26.0, t.weak);
+            } else {
+                self.words_view(ui, words, true);
+            }
+
+            let still = ui.input(|i| i.pointer.time_since_last_movement());
+            let pointed = ui.input(|i| i.pointer.hover_pos()).is_some();
+            if !pointed || still > 2.5 && !ui.input(|i| i.pointer.any_down()) {
+                if pointed {
+                    ctx.set_cursor_icon(egui::CursorIcon::None);
+                }
+                return;
+            }
+            let mut bar = rect;
+            bar.min.y = rect.bottom() - 108.0;
+            ui.painter().rect_filled(bar, 0.0, t.panel);
+            let inside = bar.shrink2(Vec2::new(16.0, 10.0));
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inside));
+            self.transport_body(&mut ui, true);
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.show_big(false);
+        }
+        let fps = if self.is_playing() { 15.0 } else { 4.0 };
+        ctx.request_repaint_after(Duration::from_secs_f64(1.0 / self.set.fps.min(fps)));
+    }
+
     /// The lyrics, with the line being sung in the middle. Click one to go
     /// there.
-    pub(super) fn words_view(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+    pub(super) fn words_view(&mut self, ui: &mut egui::Ui, rect: egui::Rect, big: bool) {
         let t = th();
         let pos = self.position_secs();
         let now = self.lyrics.line_at(pos);
         let synced = self.lyrics.lines.iter().any(|l| l.start.is_some());
-        let size = (self.set.lyric_size as f32 * 0.62).clamp(15.0, 40.0);
+        let size = if big {
+            (rect.height() * 0.07).clamp(24.0, 96.0)
+        } else {
+            (self.set.lyric_size as f32 * 0.62).clamp(15.0, 40.0)
+        };
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         let mut go = None;
         let mut area = egui::ScrollArea::vertical().auto_shrink([false; 2]);
         if synced {
             area = area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
         }
+        let across = if big { Align::Center } else { Align::Min };
+        let down = egui::Layout::top_down(across);
         area.show(&mut child, |ui| {
-            ui.spacing_mut().item_spacing.y = size * 0.45;
-            // Room for the first and last line to reach the middle.
-            let half = if synced { rect.height() * 0.42 } else { 0.0 };
-            ui.add_space(half);
-            for (i, l) in self.lyrics.lines.iter().enumerate() {
-                let on = now == Some(i);
-                let color = if on || !synced { t.text } else { t.weak };
-                let text = RichText::new(&l.text)
-                    .font(widgets::lyric_font(size))
-                    .color(color);
-                let label = egui::Label::new(text).selectable(false);
-                let r = ui.add(label.sense(egui::Sense::click()));
-                if on && self.listed_line != now {
-                    self.listed_line = now;
-                    r.scroll_to_me(Some(Align::Center));
+            ui.with_layout(down, |ui| {
+                ui.spacing_mut().item_spacing.y = size * 0.45;
+                // Room for the first and last line to reach the middle.
+                let half = if synced { rect.height() * 0.42 } else { 0.0 };
+                ui.add_space(half);
+                // The line each place that shows lyrics was last moved to.
+                let place = ui.id().with(("listed", big, rect.height() as i32));
+                let listed = ui.data(|d| d.get_temp::<Option<usize>>(place)).flatten();
+                if now.is_none() {
+                    ui.data_mut(|d| d.insert_temp(place, now));
                 }
-                if r.clicked() {
-                    go = l.start;
+                for (i, l) in self.lyrics.lines.iter().enumerate() {
+                    let on = now == Some(i);
+                    let color = if on || !synced { t.text } else { t.weak };
+                    let text = RichText::new(&l.text)
+                        .font(widgets::lyric_font(size))
+                        .color(color);
+                    let label = egui::Label::new(text).selectable(false);
+                    let r = ui.add(label.sense(egui::Sense::click()));
+                    if on && listed != now {
+                        ui.data_mut(|d| d.insert_temp(place, now));
+                        r.scroll_to_me(Some(Align::Center));
+                    }
+                    if r.clicked() {
+                        go = l.start;
+                    }
                 }
-            }
-            ui.add_space(half);
+                ui.add_space(half);
+            })
         });
         if let Some(at) = go {
             self.seek_secs(at);
