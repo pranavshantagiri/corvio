@@ -4,6 +4,11 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Measure the loudness of low to high sounds
+- **What:** `dsp/spectrum.rs` turns the sound around one moment into bars from 50 Hz to 14 kHz.
+- **Why:** for the moving bars in the header. It reads the song in memory on the screen's side, so the audio thread does nothing extra.
+- **Checked:** a test with single tones: each lights its own place.
+
 ### A note can be struck
 - **What:** the engine can sound one note over the song or in silence, like a piano key. It fades by itself.
 - **Why:** to hear a note before singing it, by clicking it on the board.
