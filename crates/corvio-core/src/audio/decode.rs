@@ -29,6 +29,18 @@ pub struct TrackMeta {
     /// Lyrics embedded in the tags (ID3 USLT, Vorbis LYRICS/UNSYNCEDLYRICS,
     /// MP4 ©lyr). May be LRC-formatted.
     pub lyrics: Option<String>,
+    /// Seconds of silence, added by the encoder, that were left out at the
+    /// start and at the end.
+    pub cut: (f64, f64),
+}
+
+/// Encoders add silence at both ends and note how much. Without it, the songs
+/// of an album follow each other without a gap.
+fn cut_silence() -> FormatOptions {
+    FormatOptions {
+        enable_gapless: true,
+        ..Default::default()
+    }
 }
 
 /// "Artist - Title.mp3" to ("Artist", "Title") when tags are missing.
@@ -57,12 +69,7 @@ fn read_meta_native(path: &Path) -> Result<(TrackMeta, Option<f64>)> {
         hint.with_extension(ext);
     }
     let mut probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
+        .format(&hint, mss, &cut_silence(), &MetadataOptions::default())
         .context("unsupported or corrupt audio file")?;
     let mut meta = TrackMeta::default();
     if let Some(rev) = probed.metadata.get().as_ref().and_then(|m| m.current()) {
@@ -142,12 +149,7 @@ fn decode_native(path: &Path) -> Result<Decoded> {
     }
 
     let mut probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
+        .format(&hint, mss, &cut_silence(), &MetadataOptions::default())
         .context("unsupported or corrupt audio file")?;
 
     let mut meta = TrackMeta::default();
@@ -172,6 +174,7 @@ fn decode_native(path: &Path) -> Result<Decoded> {
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .context("no decoder for this codec")?;
+    let (lead, tail) = (track.codec_params.delay, track.codec_params.padding);
 
     let mut channels: Vec<Vec<f32>> = Vec::new();
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
@@ -217,6 +220,8 @@ fn decode_native(path: &Path) -> Result<Decoded> {
     if sample_rate == 0 {
         return Err(anyhow!("unknown sample rate"));
     }
+    let secs = |n: Option<u32>| n.unwrap_or(0) as f64 / sample_rate as f64;
+    meta.cut = (secs(lead), secs(tail));
     Ok((sample_rate, channels, meta))
 }
 

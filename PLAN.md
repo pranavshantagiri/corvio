@@ -98,7 +98,8 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [ ] Stream from disk instead of loading whole songs
 - [x] Queue, next, previous, shuffle, repeat; media keys
 - [x] Gapless, equal loudness, 10-band EQ, crossfade
-- [ ] Cut the silence that MP3 encoders add, so that MP3 albums have no gaps either; check that saved word times still fit
+- [x] Cut the silence that MP3 encoders add, so that MP3 albums have no gaps either; check that saved word times still fit
+- [ ] The same for AAC (M4A): Symphonia does not read its delay
 ### 5.2 Browsing
 - [x] Cover wall, artists, track list with sortable columns
 - [x] Artist and album pages

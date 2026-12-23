@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::dsp::fingerprint::{ber, from_bytes, to_bytes, MATCH_BER};
 use crate::learn::srs::{quality_from_score, review, SrsState};
 use crate::library::TrackRow;
-use crate::lyrics::{lrc, remap};
+use crate::lyrics::{align, lrc, remap};
 use crate::practice::coach::Focus;
 
 pub type SongId = i64;
@@ -193,6 +193,28 @@ impl Store {
             )?;
         }
         Ok(Self { conn })
+    }
+
+    /// Corvio used to play the silence that encoders add, so times saved then
+    /// are late by the part at the start. Such a song is longer than now by
+    /// exactly what is cut from it. Moves its lyrics, once.
+    pub fn adjust_to_cut(&self, id: SongId, duration: f64, cut: (f64, f64)) -> Result<bool> {
+        let ask = "SELECT duration FROM songs WHERE id = ?1";
+        let old: f64 = self.conn.query_row(ask, [id], |r| r.get(0))?;
+        let all = cut.0 + cut.1;
+        if all < 0.001 || (old - duration - all).abs() > 0.0005 {
+            return Ok(false);
+        }
+        let text = self.lyrics(id)?.map(|t| {
+            let mut l = lrc::parse(&t);
+            align::shift(&mut l, -cut.0);
+            l.to_lrc()
+        });
+        self.conn.execute(
+            "UPDATE songs SET duration = ?2, lrc = ?3 WHERE id = ?1",
+            params![id, duration, text],
+        )?;
+        Ok(true)
     }
 
     /// Find the song with a matching fingerprint, or add it. Updates the
@@ -710,6 +732,28 @@ mod tests {
             .unwrap();
         assert_ne!(a, c);
         assert_eq!(st.songs().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn times_saved_with_the_silence_move_once() {
+        let st = Store::open_in_memory().unwrap();
+        let (cut, now) = ((0.025, 0.017), 100.0);
+        let old = st
+            .identify_song(&fp(5), "T", "A", "/a.mp3", now + 0.042)
+            .unwrap();
+        let text = "[00:01.00]<00:01.00>one <00:01.50>more\n[00:02.00]two";
+        st.set_lyrics(old, text).unwrap();
+        assert!(st.adjust_to_cut(old, now, cut).unwrap());
+        assert!(!st.adjust_to_cut(old, now, cut).unwrap());
+        let l = lrc::parse(&st.lyrics(old).unwrap().unwrap());
+        assert!((l.lines[0].start.unwrap() - 0.975).abs() < 0.0051);
+        assert!((l.lines[0].words[1].start - 1.475).abs() < 0.0051);
+        assert!((l.lines[1].start.unwrap() - 1.975).abs() < 0.0051);
+        // Another file of the song, such as a FLAC, never had it.
+        let flac = st.identify_song(&fp(6), "F", "A", "/a.flac", now).unwrap();
+        st.set_lyrics(flac, text).unwrap();
+        assert!(!st.adjust_to_cut(flac, now, cut).unwrap());
+        assert_eq!(st.lyrics(flac).unwrap().unwrap(), text);
     }
 
     #[test]

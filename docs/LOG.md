@@ -2,6 +2,22 @@
 
 What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](../PLAN.md).
 
+## 24 December 2026
+
+### No gap between MP3s
+
+**What:** the silence that MP3 and Ogg encoders add at both ends of a song (and note in the file) is left out. Lyrics saved for a song with that silence are moved by the same amount, once.
+
+**Why:** Phase 5.1. The engine already goes from song to song without a gap, but an MP3 brought about 25 ms of silence of its own at the start and up to 25 ms at the end.
+
+**Result:** a tone cut in two, saved as two MP3s and joined again has exactly its old length, and differs from the original at the join as little as anywhere else (0.0077 and 0.0075, at a level of 0.25). Known songs are still recognised: over 24 songs at most 7.5% of the fingerprint changes, 30% is allowed. A test covers moving the saved lyrics, and that a FLAC of the same song is left alone.
+
+**Word timing on the 79 songs:** within 0.3 s as before (78% guessed, 81% every word). Within 0.1 s it is 1 to 4 points lower for French, German and Spanish, and the mean by song goes from 0.29 to 0.31 s. All times are now 25 ms earlier against the reference. Which of the two starts the reference was written for is not known, so nothing was tuned to it; this belongs to 2.3.
+
+**Not solved:** M4A (AAC) still starts 1024 samples late, because Symphonia does not read its delay; MP3s without the note keep their silence.
+
+**Not tested:** a real album by ear.
+
 ## 23 December 2026
 
 ### Small windows that stick together

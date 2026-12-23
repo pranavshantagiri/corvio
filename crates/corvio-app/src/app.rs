@@ -753,8 +753,12 @@ impl App {
         let artist = r.meta.artist.clone().unwrap_or(fa);
         let duration = r.track.original.duration_secs();
         let id = self.store.as_ref().and_then(|st| {
-            st.identify_song(&r.fp, &title, &artist, &r.path.to_string_lossy(), duration)
-                .ok()
+            let path = r.path.to_string_lossy();
+            let id = st
+                .identify_song(&r.fp, &title, &artist, &path, duration)
+                .ok()?;
+            let _ = st.adjust_to_cut(id, duration, r.meta.cut);
+            Some(id)
         });
         self.set.last_song = r.path.to_string_lossy().into_owned();
         let sample_rate = r.track.original.sample_rate;
