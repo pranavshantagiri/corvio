@@ -28,5 +28,6 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 - Crovious's source shapes, joints and poses: `art/crovious`. `python tools/make_crovious.py` draws `perch.svg` into `crates/corvio-app/assets/crovious.png`, with maps so that `mascot.rs` can colour him by theme.
 - Test the GUI on a copy of the exe with a `CorvioData` folder beside it, so the user's library is untouched. Without that folder it opens the real one. A covered window does not repaint, so test one at a time.
 - Run the app without devices: set `CORVIO_TEST_MIC` to a WAV; it becomes the microphone and playback is silent. `python demo/make_demo.py vocal.wav` writes a matching voice.
+- `CORVIO_TEST_MIC` sings from wherever in the song a recording starts, so a full vocal passes every line. Do not kill a cargo command with a short `timeout`: it leaves broken build files (`cargo clean -p corvio-core` repairs that).
 - Colours come from `th()` only, never written into a screen. `th().song` is the song, `th().you` is the singer. `th().simple` themes (Dusk) have chunky buttons and put rarely used controls away; check both kinds after changing a screen.
 - Audio devices may be unavailable in agent sessions. Say so; don't claim live audio was tested.

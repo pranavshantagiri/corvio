@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 
 pub struct Recorder {
@@ -22,11 +22,9 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    pub fn new() -> Result<Self> {
-        let host = cpal::default_host();
-        let device = host
-            .default_input_device()
-            .ok_or_else(|| anyhow!("no microphone found"))?;
+    /// Listen to the microphone called `name`; see [`super::devices`].
+    pub fn new(name: &str) -> Result<Self> {
+        let device = super::devices::input(name)?;
         let supported = device.default_input_config()?;
         let format = supported.sample_format();
         let config: cpal::StreamConfig = supported.into();
@@ -123,6 +121,14 @@ impl Recorder {
     pub fn cue(&mut self, secs: f64) {
         self.from.store((secs as f32).to_bits(), Ordering::Relaxed);
         self.clear();
+    }
+
+    /// Stop listening, for a microphone that is no longer wanted. Closing it
+    /// can block forever on some drivers.
+    pub fn rest(&self) {
+        if let Some(s) = &self._stream {
+            let _ = s.pause();
+        }
     }
 
     /// Discard anything captured so far.

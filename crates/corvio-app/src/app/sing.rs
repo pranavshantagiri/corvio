@@ -179,10 +179,12 @@ impl App {
                 b.sample_rate,
             )));
         }
-        match Recorder::new() {
+        match Recorder::new(&self.set.mic) {
             Ok(r) => Some(ManuallyDrop::new(r)),
             Err(e) => {
-                self.status = format!("Can't use the microphone: {e:#}. Plug one in, or check Windows Settings > Privacy > Microphone.");
+                let why = format!("{e:#}");
+                let why = why.trim_end_matches('.');
+                self.status = format!("Can't use the microphone: {why}. Plug one in, or check Windows Settings > Privacy > Microphone.");
                 None
             }
         }

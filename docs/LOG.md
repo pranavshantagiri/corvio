@@ -4,6 +4,14 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Choose microphone and headphones
+- **What:** Settings > Sound lists what is connected, with a level meter to try the microphone. The two delays moved there. Changing headphones keeps the song where it is. A chosen device that is not connected is replaced by the Windows default, and the status bar says so.
+- **Why:** Windows often picks the wrong one, such as a webcam's microphone.
+- **Decided:** an old microphone is paused, not closed, because closing can freeze on some drivers.
+- **Checked:** 74 core and 9 app tests; the page with a stand-in microphone; the messages when nothing can be opened.
+- **Not tested:** real devices. None could be opened where this was built, so the list, switching while playing and the "not connected" message still need a person.
+- **Phase 3 is complete**, with its check done by the stand-in voice in Timing. Learn was looked at in Black and Dusk.
+
 ### Retake one line
 - **What:** after a Karaoke take, "Retake line" sings the chosen line again, with the usual run-up, at the take's own speed and key. Only that line is replaced, faded over 30 ms at both ends. "Undo retake" brings the last version back. Stopping early keeps the old line.
 - **Why:** one bad line should not cost a whole take.

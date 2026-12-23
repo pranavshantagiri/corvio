@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{anyhow, Result};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 
 use super::buffer::SharedTrack;
@@ -427,6 +427,8 @@ impl Renderer {
 /// keep it on the thread that created it.
 pub struct Engine {
     _stream: Option<cpal::Stream>,
+    /// The device in use. Empty for a silent engine.
+    pub device: String,
     commands: rtrb::Producer<Command>,
     garbage: rtrb::Consumer<Garbage>,
     status: Arc<EngineStatus>,
@@ -434,11 +436,9 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new() -> Result<Self> {
-        let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or_else(|| anyhow!("no audio output device"))?;
+    /// Play through the device called `name`; see [`super::devices`].
+    pub fn new(name: &str) -> Result<Self> {
+        let device = super::devices::output(name)?;
         let supported = device.default_output_config()?;
         let format = supported.sample_format();
         let config: cpal::StreamConfig = supported.into();
@@ -461,6 +461,7 @@ impl Engine {
         stream.play()?;
         Ok(Self {
             _stream: Some(stream),
+            device: device.name().unwrap_or_default(),
             commands: cmd_tx,
             garbage: gb_rx,
             status,
@@ -490,6 +491,7 @@ impl Engine {
         });
         Self {
             _stream: None,
+            device: String::new(),
             commands,
             garbage,
             status,

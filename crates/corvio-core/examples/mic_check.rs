@@ -21,7 +21,7 @@ fn main() -> anyhow::Result<()> {
         "default: {:?}",
         host.default_input_device().and_then(|d| d.name().ok())
     );
-    let mut rec = Recorder::new()?;
+    let mut rec = Recorder::new("")?;
     let mut buf = Vec::new();
     for i in 0..10 {
         std::thread::sleep(std::time::Duration::from_millis(200));

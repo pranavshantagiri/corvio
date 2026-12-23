@@ -6,11 +6,12 @@ use crate::theme::{self, Theme};
 use crate::{fonts, settings::Settings};
 
 /// Where the page on sending feedback is in `PAGES`.
-pub(super) const FEEDBACK_PAGE: usize = 8;
+pub(super) const FEEDBACK_PAGE: usize = 9;
 const SOURCE: &str = "https://github.com/pranavshantagiri/corvio";
 
-const PAGES: [&str; 9] = [
-    "Theme", "Text", "Start", "Playback", "Singing", "Lyrics", "Library", "System", "Feedback",
+const PAGES: [&str; 10] = [
+    "Theme", "Text", "Start", "Sound", "Playback", "Singing", "Lyrics", "Library", "System",
+    "Feedback",
 ];
 
 const KEYS: [(&str, &str); 8] = [
@@ -23,6 +24,13 @@ const KEYS: [(&str, &str); 8] = [
     ("Ctrl F", "Search library"),
     ("Ctrl ,", "Settings"),
 ];
+
+fn grid(id: &str) -> egui::Grid {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .spacing([24.0, 8.0])
+        .min_col_width(170.0)
+}
 
 /// A row: name, then the control.
 fn row(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
@@ -38,6 +46,28 @@ fn yes(ui: &mut egui::Ui, name: &str, v: &mut bool) {
         if ui.add(k).clicked() {
             *v = !*v;
         }
+    });
+}
+
+/// Pick a device by name, or leave it to Windows.
+fn device(ui: &mut egui::Ui, name: &str, v: &mut String, found: &[String]) {
+    const USUAL: &str = "Windows default";
+    row(ui, name, |ui| {
+        let missing = !v.is_empty() && !found.is_empty() && !found.contains(v);
+        let shown = match v.as_str() {
+            "" => USUAL.to_string(),
+            v if missing => format!("{v} (not connected)"),
+            v => v.to_string(),
+        };
+        egui::ComboBox::from_id_salt(name)
+            .width(320.0)
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(v, String::new(), USUAL);
+                for d in found {
+                    ui.selectable_value(v, d.clone(), d);
+                }
+            });
     });
 }
 
@@ -209,6 +239,14 @@ impl App {
 
     /// Save changed settings, but not on every step of a dragged slider.
     pub(super) fn save_settings(&mut self, ctx: &egui::Context) {
+        if self.devices_set.0 != self.set.output {
+            self.devices_set.0.clone_from(&self.set.output);
+            self.open_output();
+        }
+        if self.devices_set.1 != self.set.mic {
+            self.devices_set.1.clone_from(&self.set.mic);
+            self.change_mic();
+        }
         if self.set != self.saved && !ctx.input(|i| i.pointer.any_down()) {
             if let Some(st) = &self.store {
                 self.set.save(&mut self.saved, st);
@@ -234,6 +272,9 @@ impl App {
                             let k = k.min_size(Vec2::new(ui.available_width(), 28.0));
                             if ui.add(k).clicked() {
                                 self.settings_page = i;
+                                if *name == "Sound" {
+                                    self.look_for_devices();
+                                }
                             }
                         }
                     },
@@ -249,6 +290,7 @@ impl App {
                     .auto_shrink([false; 2])
                     .show(ui, |ui| match PAGES[page] {
                         "Theme" => self.theme_page(ui),
+                        "Sound" => self.sound_page(ui),
                         "Library" => self.library_page(ui),
                         "System" => self.system_page(ui),
                         "Feedback" => feedback_page(ui),
@@ -258,11 +300,7 @@ impl App {
                                 name,
                                 |_| {},
                                 |ui| {
-                                    egui::Grid::new(name)
-                                        .num_columns(2)
-                                        .spacing([24.0, 8.0])
-                                        .min_col_width(170.0)
-                                        .show(ui, |ui| self.plain_page(ui, name));
+                                    grid(name).show(ui, |ui| self.plain_page(ui, name));
                                 },
                             );
                         }
@@ -327,16 +365,6 @@ impl App {
             "Playback" => {
                 num(ui, "Arrow keys move", &mut s.step, 1.0..=30.0, 1.0, " s");
                 yes(ui, "Lyrics follow the song", &mut s.follow);
-                let mut ms = s.sound_delay * 1000.0;
-                num(ui, "Headphone delay", &mut ms, 0.0..=500.0, 5.0, " ms");
-                s.sound_delay = ms / 1000.0;
-                row(ui, "", |ui| {
-                    ui.label(
-                        RichText::new("Raise it if words light up before you hear them")
-                            .small()
-                            .weak(),
-                    );
-                });
             }
             "Singing" => {
                 num(
@@ -347,9 +375,6 @@ impl App {
                     1.0,
                     " s",
                 );
-                let mut ms = s.voice_delay * 1000.0;
-                num(ui, "Voice delay", &mut ms, -500.0..=500.0, 5.0, " ms");
-                s.voice_delay = ms / 1000.0;
                 num(ui, "Pass score", &mut s.pass_score, 30.0..=95.0, 1.0, "");
                 num(
                     ui,
@@ -379,6 +404,62 @@ impl App {
                 });
             }
             _ => {}
+        }
+    }
+
+    fn look_for_devices(&mut self) {
+        let (tx, rx) = channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(devices::names());
+            ctx.request_repaint();
+        });
+        self.devices_rx = Some(rx);
+    }
+
+    fn sound_page(&mut self, ui: &mut egui::Ui) {
+        if let Some(Ok(found)) = self.devices_rx.as_ref().map(|rx| rx.try_recv()) {
+            self.devices = found;
+            self.devices_rx = None;
+        }
+        let level = self.mic.as_ref().filter(|_| self.checking.is_some());
+        let level = level.map(|m| m.level());
+        let (mut look, mut listen) = (false, level.is_some());
+        section(
+            ui,
+            "Sound",
+            |ui| look = ui.key("Look again").clicked(),
+            |ui| {
+                grid("sound").show(ui, |ui| {
+                    let s = &mut self.set;
+                    device(ui, "Headphones", &mut s.output, &self.devices.outputs);
+                    let mut ms = s.sound_delay * 1000.0;
+                    num(ui, "Headphone delay", &mut ms, 0.0..=500.0, 5.0, " ms");
+                    s.sound_delay = ms / 1000.0;
+                    row(ui, "", |ui| {
+                        ui.label(
+                            RichText::new("Raise it if words light up before you hear them")
+                                .small()
+                                .weak(),
+                        );
+                    });
+                    device(ui, "Microphone", &mut s.mic, &self.devices.inputs);
+                    row(ui, "Level", |ui| {
+                        ui.switch(&mut listen, "Test");
+                        widgets::meter(ui, level.unwrap_or(0.0) * 3.0, Vec2::new(200.0, 12.0));
+                    });
+                    let mut ms = s.voice_delay * 1000.0;
+                    num(ui, "Voice delay", &mut ms, -500.0..=500.0, 5.0, " ms");
+                    s.voice_delay = ms / 1000.0;
+                });
+            },
+        );
+        if look {
+            self.look_for_devices();
+        }
+        let free = self.singing.is_none() && self.practice.is_none();
+        if listen != level.is_some() && free {
+            self.set_checking(listen);
         }
     }
 
@@ -621,12 +702,6 @@ impl App {
     }
 
     fn system_page(&mut self, ui: &mut egui::Ui) {
-        let grid = |id: &'static str| {
-            egui::Grid::new(id)
-                .num_columns(2)
-                .spacing([24.0, 8.0])
-                .min_col_width(170.0)
-        };
         section(
             ui,
             "Frames per second",

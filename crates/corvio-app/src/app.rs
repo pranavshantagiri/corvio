@@ -9,6 +9,7 @@ use egui::{Align, Color32, RichText, Vec2};
 
 use corvio_core::audio::buffer::{SharedTrack, Track};
 use corvio_core::audio::decode::{decode_file, guess_from_filename, TrackMeta};
+use corvio_core::audio::devices::{self, Names};
 use corvio_core::audio::engine::{Command, Engine, Region, RegionMode, VocalMode};
 use corvio_core::audio::input::Recorder;
 use corvio_core::dsp::{fingerprint, karaoke};
@@ -217,6 +218,11 @@ pub struct App {
     /// The settings as they are in the database.
     saved: Settings,
     settings_page: usize,
+    /// What is connected, as last looked up.
+    devices: Names,
+    devices_rx: Option<Receiver<Names>>,
+    /// The output and microphone in the settings when they were last opened.
+    devices_set: (String, String),
     crow: Option<egui::TextureHandle>,
     /// Simple themes put some controls away; this brings them out.
     extras: bool,
@@ -392,18 +398,6 @@ fn describe(path: &Path, buf: &corvio_core::audio::buffer::AudioBuffer) -> Strin
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut status = String::new();
-        let engine = if std::env::var_os("CORVIO_TEST_MIC").is_some() {
-            Ok(Engine::silent())
-        } else {
-            Engine::new()
-        };
-        let engine = match engine {
-            Ok(e) => Some(e),
-            Err(e) => {
-                status = format!("Audio output unavailable: {e}");
-                None
-            }
-        };
         let db = db_path();
         for old in old_db_paths() {
             if let Err(e) = Store::adopt(&old, &db) {
@@ -418,7 +412,7 @@ impl App {
             }
         };
         let mut app = Self {
-            engine,
+            engine: None,
             store,
             song: None,
             lyrics: Lyrics::default(),
@@ -484,6 +478,9 @@ impl App {
             set: Settings::default(),
             saved: Settings::default(),
             settings_page: 0,
+            devices: Names::default(),
+            devices_rx: None,
+            devices_set: Default::default(),
             crow: None,
             extras: false,
             picture: None,
@@ -505,6 +502,8 @@ impl App {
             app.set = Settings::load(st);
             app.saved = app.set.clone();
         }
+        app.devices_set = (app.set.output.clone(), app.set.mic.clone());
+        app.open_output();
         app.apply_look(&cc.egui_ctx);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let seed = now.map_or(0, |d| d.as_secs() as usize);
@@ -532,6 +531,61 @@ impl App {
             app.start_scan();
         }
         app
+    }
+
+    /// Play through the chosen device from now on, carrying on where the song
+    /// is.
+    fn open_output(&mut self) {
+        self.stop_singing();
+        self.stop_practice();
+        self.leave_take();
+        let new = if std::env::var_os("CORVIO_TEST_MIC").is_some() {
+            Ok(Engine::silent())
+        } else {
+            Engine::new(&self.set.output)
+        };
+        let mut new = match new {
+            Ok(e) => e,
+            Err(e) => {
+                self.status = format!("Can't play sound: {e:#}");
+                return;
+            }
+        };
+        let want = &self.set.output;
+        if !want.is_empty() && !new.device.is_empty() && *want != new.device {
+            self.status = format!("{want} is not connected. Playing on {}", new.device);
+        }
+        let at = self
+            .engine
+            .as_ref()
+            .map(|e| (e.status().position(), self.is_playing()));
+        if let Some(s) = &self.song {
+            new.load(s.track.clone());
+        }
+        self.engine = Some(new);
+        self.send(Command::SetVolume(self.set.volume as f32));
+        self.send(Command::SetSpeed(self.speed));
+        self.send(Command::SetPitch(self.pitch as f64));
+        self.send(Command::SetVocal(self.vocal));
+        if let (Some((frame, playing)), true) = (at, self.song.is_some()) {
+            self.apply_loop();
+            self.send(Command::Seek(frame));
+            if playing {
+                self.send(Command::Play);
+            }
+        }
+    }
+
+    /// Forget the open microphone, so the chosen one is opened next time.
+    fn change_mic(&mut self) {
+        self.stop_singing();
+        self.stop_practice();
+        if let Some(m) = self.mic.take() {
+            m.rest();
+        }
+        if self.checking.is_some() {
+            self.set_checking(true);
+        }
     }
 
     /// Open the last song again, if the user wants that.

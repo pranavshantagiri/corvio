@@ -75,7 +75,7 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Slow down after three misses, speed up after a pass
 - [x] Two lamps per line; song progress from them
 - [x] Karaoke as its own mode; retake one line and join it to the rest
-- [ ] Choose microphone and headphones in the app
+- [x] Choose microphone and headphones in the app
 
 **Check:** learn a whole verse without touching the mouse.
 
