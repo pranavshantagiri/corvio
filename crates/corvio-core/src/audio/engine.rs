@@ -65,6 +65,9 @@ pub enum Command {
     SetPitch(f64),
     SetVocal(VocalMode),
     SetVolume(f32),
+    /// Strike a note of this many hertz, like a key on a piano. It is heard
+    /// over the song, or without one, and fades by itself.
+    Strike(f32),
 }
 
 /// Which part of the song is heard when. Written once per audio block.
@@ -212,6 +215,12 @@ pub struct Renderer {
     garbage: rtrb::Producer<Garbage>,
     status: Arc<EngineStatus>,
     device_rate: u32,
+
+    // The struck note: how far through its wave, how far per sample, how loud.
+    note_at: f32,
+    note_step: f32,
+    note: f32,
+    note_want: f32,
 }
 
 impl Renderer {
@@ -243,6 +252,10 @@ impl Renderer {
             garbage,
             status,
             device_rate,
+            note_at: 0.0,
+            note_step: 0.0,
+            note: 0.0,
+            note_want: 0.0,
         }
     }
 
@@ -298,6 +311,10 @@ impl Renderer {
                     self.apply_rate();
                 }
                 Command::SetVocal(v) => self.vocal = v,
+                Command::Strike(hz) => {
+                    self.note_step = hz.clamp(20.0, 5000.0) / self.device_rate as f32;
+                    self.note_want = 0.22 * self.volume.min(1.0);
+                }
                 Command::SetVolume(v) => self.volume = v.clamp(0.0, 2.0),
             }
         }
@@ -374,6 +391,20 @@ impl Renderer {
         [f[0] * g, f[1] * g]
     }
 
+    /// The next sample of the struck note.
+    fn strike(&mut self) -> f32 {
+        if self.note_want < 1e-4 && self.note < 1e-4 {
+            return 0.0;
+        }
+        // Rises in a few milliseconds, so it does not click; then dies away
+        // in about a second.
+        self.note += (self.note_want - self.note) * (400.0 / self.device_rate as f32);
+        self.note_want *= 1.0 - 3.5 / self.device_rate as f32;
+        self.note_at = (self.note_at + self.note_step).fract();
+        let w = self.note_at * std::f32::consts::TAU;
+        self.note * (w.sin() + 0.35 * (2.0 * w).sin() + 0.12 * (3.0 * w).sin())
+    }
+
     /// `delay`: seconds until the first sample of `out` is heard.
     fn render<T: SizedSample + FromSample<f32>>(
         &mut self,
@@ -386,9 +417,10 @@ impl Renderer {
         let first = self.wsola.as_ref().map_or(0.0, |w| w.next_sample());
         let mut peak = 0.0f32;
         for frame in out.chunks_mut(channels) {
+            let n = self.strike();
             let s = [
-                self.a[0] + (self.b[0] - self.a[0]) * self.phase as f32,
-                self.a[1] + (self.b[1] - self.a[1]) * self.phase as f32,
+                self.a[0] + (self.b[0] - self.a[0]) * self.phase as f32 + n,
+                self.a[1] + (self.b[1] - self.a[1]) * self.phase as f32 + n,
             ];
             self.phase += self.step;
             while self.phase >= 1.0 {
@@ -600,6 +632,25 @@ mod tests {
         let want = 440.0 * 2f64.powf(-5.0 / 12.0);
         assert!((hz - want).abs() < 5.0, "down 5 semitones: {hz} vs {want}");
         assert!((used - 2.8).abs() < 0.15, "70% speed kept: {used}");
+    }
+
+    #[test]
+    fn a_struck_note_sounds_alone_and_fades() {
+        let (mut tx, rx) = rtrb::RingBuffer::new(16);
+        let (gtx, _grx) = rtrb::RingBuffer::new(4);
+        let mut r = Renderer::new(48_000, rx, gtx, Default::default());
+        let _ = tx.push(Command::Strike(440.0));
+        let mut out = vec![0.0f32; 48_000 * 4 * 2];
+        r.render(&mut out, 2, 0.0);
+        let left: Vec<f32> = out.chunks(2).map(|f| f[0]).collect();
+        let loud = |a: usize, b: usize| left[a..b].iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!(loud(2_000, 10_000) > 0.1);
+        assert!(loud(180_000, 192_000) < 0.001);
+        assert!((zero_crossing_hz(&left[2_000..50_000], 48_000) - 440.0).abs() < 3.0);
+        let jump = left
+            .windows(2)
+            .fold(0f32, |m, w| m.max((w[1] - w[0]).abs()));
+        assert!(jump < 0.03, "{jump}");
     }
 
     fn rig() -> (Renderer, rtrb::Producer<Command>, Arc<EngineStatus>) {

@@ -4,6 +4,12 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### A note can be struck
+- **What:** the engine can sound one note over the song or in silence, like a piano key. It fades by itself.
+- **Why:** to hear a note before singing it, by clicking it on the board.
+- **Decided:** made from three waves on the audio thread, without memory or locks. It rises over a few milliseconds so it does not click.
+- **Checked:** a test: right pitch, fades to nothing, no jump. Not heard on real speakers.
+
 ### Choose shortcut keys
 - **What:** Settings > Keys lists 20 actions. Click one, press the new key. A key does one thing only, so its old action is left without. New: speed, key, volume, singer, and F1 to F3 for Listen, Karaoke and Learn.
 - **Why:** planned in phase 1, and issue #15.
