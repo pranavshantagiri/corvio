@@ -176,7 +176,7 @@ impl App {
             |ui| {
                 ui.horizontal(|ui| {
                     let size = Vec2::new(130.0, 32.0);
-                    ui.add_enabled_ui(self.loading.is_none(), |ui| {
+                    ui.add_enabled_ui(!self.playing.opening(), |ui| {
                         let main = Key::new("Open file").fill(th().song).min_size(size);
                         dialog = ui.add(main).clicked();
                         demo = ui.add(Key::new("Demo song").min_size(size)).clicked();
@@ -184,7 +184,7 @@ impl App {
                     if ui.add(Key::new("Library").min_size(size)).clicked() {
                         self.tab = Tab::Library;
                     }
-                    if self.loading.is_some() {
+                    if self.playing.opening() {
                         ui.spinner();
                     }
                 });
@@ -278,29 +278,7 @@ impl App {
 
         let side = height - 16.0;
         let art = egui::Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::splat(side));
-        if !t.simple {
-            p.rect_filled(art.expand(1.0), 0.0, t.edge);
-        }
-        match &song.cover {
-            Some(c) => {
-                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                let round = if t.simple { t.corner } else { 0 };
-                let art = egui::epaint::RectShape::filled(art, round, Color32::WHITE);
-                p.add(art.with_texture(c.id(), uv));
-            }
-            None => {
-                let round = if t.simple { t.corner } else { 0 };
-                p.rect_filled(art, round, shade(t.key, -0.2));
-                let first = song.title.chars().next().unwrap_or(' ').to_uppercase();
-                p.text(
-                    art.center(),
-                    egui::Align2::CENTER_CENTER,
-                    first.to_string(),
-                    egui::FontId::proportional(side * 0.5),
-                    t.weak,
-                );
-            }
-        }
+        player::cover(&p, art, song.cover.as_ref(), &song.title);
 
         let modes = 330.0;
         let kind = self.set.visual.clone();

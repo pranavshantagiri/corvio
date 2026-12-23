@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Result;
 use egui::{Align, Color32, RichText, Vec2};
 
-use corvio_core::audio::buffer::{SharedTrack, Track};
+use corvio_core::audio::buffer::{Quiet, SharedTrack, Track};
 use corvio_core::audio::decode::{decode_file, guess_from_filename, TrackMeta};
 use corvio_core::audio::devices::{self, Names};
 use corvio_core::audio::engine::{Command, Engine, Region, RegionMode, VocalMode};
@@ -25,12 +25,14 @@ use corvio_core::practice::plan::{PracticeOrder, Unit};
 use corvio_core::practice::score::AttemptScore;
 use corvio_core::practice::session::{PracticeConfig, Stage, Turn, UnitResult};
 use corvio_core::practice::take::LivePitch;
+use corvio_core::queue::Repeat;
 use corvio_core::store::{
     Annotation, Card, Lamps, LineProgress, SongId, SongRow, Store, ANNOTATION_KINDS,
 };
 
 use crate::controls::{section, well, Controls, Icon, Key};
 use crate::keys::{self, Act, Keys};
+use crate::playing::{Playing, Press};
 use crate::practice::Practice;
 use crate::settings::Settings;
 use crate::theme::{self, th, Theme};
@@ -38,6 +40,7 @@ use crate::widgets::{self, fmt_time};
 
 mod by_hand;
 mod options;
+mod player;
 mod screen;
 mod sing;
 use sing::{Finished, Singing, SongMap, Way};
@@ -51,10 +54,10 @@ const AUDIO_EXTS: &[&str] = &[
 ];
 
 /// Everything computed off the UI thread when a song is opened.
-struct LoadResult {
-    path: PathBuf,
-    meta: TrackMeta,
-    track: SharedTrack,
+pub struct LoadResult {
+    pub path: PathBuf,
+    pub meta: TrackMeta,
+    pub track: SharedTrack,
     fp: Vec<u32>,
     guide: Vec<f32>,
     peaks: Vec<(f32, f32)>,
@@ -68,6 +71,7 @@ struct LoadResult {
 
 /// The cover, and a small blurred copy to stretch behind the song name.
 struct Cover {
+    large: egui::ColorImage,
     art: egui::ColorImage,
     back: egui::ColorImage,
 }
@@ -90,6 +94,7 @@ struct Song {
     /// What the word finder heard.
     voice: Arc<Voice>,
     cover: Option<egui::TextureHandle>,
+    large: Option<egui::TextureHandle>,
     backdrop: Option<egui::TextureHandle>,
     /// "FLAC  44.1 kHz  stereo  912 kbps"
     format: String,
@@ -97,12 +102,19 @@ struct Song {
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
+    Player,
     Practice,
     Words,
     Recordings,
     Review,
     Library,
     Settings,
+}
+
+/// Something that differs each time, for shuffling.
+fn seed() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.map_or(1, |d| d.as_nanos() as u64)
 }
 
 /// Can this line be sung? Some lyrics mark an instrumental part with a note.
@@ -149,7 +161,10 @@ pub struct App {
     loop_line: bool,
     tab: Tab,
 
-    loading: Option<Receiver<Result<LoadResult, String>>>,
+    pub playing: Playing,
+    /// Tracks in `index` by their file, to name what is in the queue.
+    by_path: std::collections::HashMap<PathBuf, usize>,
+    eq_open: bool,
     /// Background automatic-lyrics job, tagged with the song it belongs to.
     lyrics_rx: Option<(u64, Receiver<Result<Option<OnlineMatch>, String>>)>,
     lyrics_job: u64,
@@ -199,8 +214,6 @@ pub struct App {
     folders: Vec<String>,
     scan_rx: Option<Receiver<Result<ScanStats, String>>>,
     scan: Arc<ScanProgress>,
-    /// Start playing when the song being loaded is ready.
-    play_on_load: bool,
     /// Lyrics as they were before tap-to-sync, for undoing it.
     before_tap: Lyrics,
     /// The song is held by hand: where, and whether to play on afterwards.
@@ -311,39 +324,42 @@ fn old_db_paths() -> Vec<PathBuf> {
         .collect()
 }
 
-fn load_song(path: PathBuf) -> Result<LoadResult> {
+pub fn load_song(path: PathBuf) -> Result<LoadResult> {
     let (buf, meta) = decode_file(&path)?;
     // None of these needs another, so they run at the same time.
-    let (karaoke_buf, karaoke_ok, guide, fp, vocal_env, voice, cover) = std::thread::scope(|s| {
-        let backing = s.spawn(|| karaoke::make_karaoke(&buf));
+    let (guide, fp, vocal_env, voice, gain, cover) = std::thread::scope(|s| {
         let guide = s.spawn(|| karaoke::vocal_guide(&buf));
         let fp = s.spawn(|| fingerprint::fingerprint(&buf));
         let env = s.spawn(|| align::vocal_envelope(&buf));
         let voice = s.spawn(|| words::listen(&buf));
+        let gain = s.spawn(|| corvio_core::dsp::loudness::gain(&buf));
         let cover = s.spawn(|| {
             let bytes = corvio_core::audio::cover::find(&path)?;
             read_cover(&bytes)
         });
         let failed = |_| anyhow::anyhow!("The song could not be analysed");
-        let (karaoke_buf, ok) = backing.join().map_err(failed)?;
         anyhow::Ok((
-            karaoke_buf,
-            ok,
             guide.join().map_err(failed)?,
             fp.join().map_err(failed)?,
             env.join().map_err(failed)?,
             voice.join().map_err(failed)?,
+            gain.join().map_err(failed)?,
             // A bad picture is no reason to refuse the song.
             cover.join().unwrap_or_default(),
         ))
     })?;
     let centre = karaoke::centre_ratio(&buf);
     let peaks = buf.peaks(4000);
-    let gain = corvio_core::dsp::loudness::gain(&buf);
+    let karaoke_ok = karaoke::can_cancel(&buf);
+    let quiet = if karaoke_ok {
+        Quiet::Cancel
+    } else {
+        Quiet::Same
+    };
     let format = describe(&path, &buf);
     let track = Arc::new(Track {
         gain,
-        ..Track::new(buf, karaoke_buf)
+        ..Track::new(buf, quiet)
     });
     Ok(LoadResult {
         path,
@@ -393,9 +409,11 @@ fn read_cover(bytes: &[u8]) -> Option<Cover> {
         let size = [p.width() as usize, p.height() as usize];
         egui::ColorImage::from_rgb(size, p.as_raw())
     };
+    let large = pic.resize_to_fill(640, 640, FilterType::Triangle).to_rgb8();
     let art = pic.resize_to_fill(256, 256, FilterType::Triangle).to_rgb8();
     let small = pic.resize_to_fill(96, 96, FilterType::Triangle).to_rgb8();
     Some(Cover {
+        large: to_egui(&large),
         art: to_egui(&art),
         back: to_egui(&blur(&small, 3.0)),
     })
@@ -450,7 +468,9 @@ impl App {
             vocal: VocalMode::Original,
             loop_line: false,
             tab: Tab::Practice,
-            loading: None,
+            playing: Playing::new(&cc.egui_ctx),
+            by_path: Default::default(),
+            eq_open: false,
             lyrics_rx: None,
             lyrics_job: 0,
             lyrics_source: String::new(),
@@ -489,7 +509,6 @@ impl App {
             folders: Vec::new(),
             scan_rx: None,
             scan: Default::default(),
-            play_on_load: false,
             before_tap: Lyrics::default(),
             way: Way::Listen,
             map: SongMap::default(),
@@ -535,6 +554,22 @@ impl App {
         }
         app.devices_set = (app.set.output.clone(), app.set.mic.clone());
         app.open_output();
+        {
+            let mut s = app.playing.state();
+            s.queue.repeat = match app.set.repeat.as_str() {
+                "All" => Repeat::All,
+                "One" => Repeat::One,
+                _ => Repeat::Off,
+            };
+            let on = app.set.shuffle;
+            s.queue.shuffle(on, 1);
+        }
+        #[cfg(windows)]
+        if let Ok(w) = raw_window_handle::HasWindowHandle::window_handle(cc) {
+            if let raw_window_handle::RawWindowHandle::Win32(w) = w.as_raw() {
+                app.playing.listen_to_media_keys(w.hwnd.get() as *mut _);
+            }
+        }
         app.apply_look(&cc.egui_ctx);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let seed = now.map_or(0, |d| d.as_secs() as usize);
@@ -575,7 +610,7 @@ impl App {
         } else {
             Engine::new(&self.set.output)
         };
-        let mut new = match new {
+        let new = match new {
             Ok(e) => e,
             Err(e) => {
                 self.status = format!("Can't play sound: {e:#}");
@@ -593,8 +628,10 @@ impl App {
         if let Some(s) = &self.song {
             new.load(s.track.clone());
         }
+        self.playing.set_engine(new.link());
         self.engine = Some(new);
         self.send(Command::SetVolume(self.set.volume as f32));
+        self.send_sound();
         self.send(Command::SetSpeed(self.speed));
         self.send(Command::SetPitch(self.pitch as f64));
         self.send(Command::SetVocal(self.vocal));
@@ -617,6 +654,12 @@ impl App {
         if self.checking.is_some() {
             self.set_checking(true);
         }
+    }
+
+    /// Tests ask nobody else for anything.
+    #[cfg(test)]
+    pub fn offline(&mut self) {
+        self.set.auto_lyrics = false;
     }
 
     /// Open the last song again, if the user wants that.
@@ -679,17 +722,25 @@ impl App {
         }
     }
 
+    /// Open one song, and nothing after it.
     pub fn open_song(&mut self, path: PathBuf) {
+        self.open_list(vec![path], 0, false);
+    }
+
+    /// Open number `first` of these, with the rest to follow.
+    pub fn open_list(&mut self, list: Vec<PathBuf>, first: usize, play: bool) {
+        self.leave_song();
+        self.status = format!("Loading {}", list[first].display());
+        let path = list[first].clone();
+        self.playing.state().queue.set(list, first, seed());
+        self.playing.open(path, play);
+    }
+
+    /// Stop everything that belongs to the song that is open.
+    fn leave_song(&mut self) {
         self.stop_practice();
         self.stop_singing();
         self.checking = None;
-        self.set.last_song = path.to_string_lossy().into_owned();
-        let (tx, rx) = channel();
-        self.status = format!("Loading {}", path.display());
-        std::thread::spawn(move || {
-            let _ = tx.send(load_song(path).map_err(|e| format!("{e:#}")));
-        });
-        self.loading = Some(rx);
     }
 
     fn finish_load(&mut self, r: LoadResult) {
@@ -701,20 +752,21 @@ impl App {
             st.identify_song(&r.fp, &title, &artist, &r.path.to_string_lossy(), duration)
                 .ok()
         });
+        self.set.last_song = r.path.to_string_lossy().into_owned();
         let sample_rate = r.track.original.sample_rate;
-        if let Some(e) = &mut self.engine {
-            e.load(r.track.clone());
-        }
+        // It may have begun by itself.
+        self.leave_song();
         self.send(Command::SetSpeed(self.speed));
         self.send(Command::SetPitch(self.pitch as f64));
         self.send(Command::SetVocal(self.vocal));
         self.send(Command::SetVolume(self.set.volume as f32));
         self.hearing_take = false;
-        let (mut art, mut back) = (None, None);
+        let (mut art, mut back, mut large) = (None, None, None);
         if let Some(c) = r.cover {
             let load = |n: &str, i| self.ctx.load_texture(n, i, egui::TextureOptions::LINEAR);
             art = Some(load("cover", c.art));
             back = Some(load("backdrop", c.back));
+            large = Some(load("large cover", c.large));
         }
         self.song = Some(Song {
             track: r.track.clone(),
@@ -732,6 +784,7 @@ impl App {
             vocal_env: Arc::new(r.vocal_env),
             voice: Arc::new(r.voice),
             cover: art,
+            large,
             backdrop: back,
             format: r.format,
         });
@@ -790,9 +843,6 @@ impl App {
         self.ab = [None; 2];
         self.reload_song_data();
         self.apply_loop();
-        if std::mem::take(&mut self.play_on_load) {
-            self.send(Command::Play);
-        }
     }
 
     fn reload_song_data(&mut self) {
@@ -966,17 +1016,15 @@ impl App {
     }
 
     fn poll_background(&mut self) {
-        if let Some(rx) = &self.loading {
-            if let Ok(res) = rx.try_recv() {
-                self.loading = None;
-                match res {
-                    Ok(r) => self.finish_load(r),
-                    Err(e) => {
-                        self.play_on_load = false;
-                        self.status = format!("Could not open song: {e}");
-                    }
-                }
-            }
+        let (arrived, trouble) = {
+            let mut p = self.playing.state();
+            (p.arrived.take(), p.trouble.take())
+        };
+        if let Some(r) = arrived {
+            self.finish_load(*r);
+        }
+        if let Some(t) = trouble {
+            self.status = t;
         }
         if let Some((job, rx)) = &self.lyrics_rx {
             if let Ok(res) = rx.try_recv() {
@@ -1477,6 +1525,8 @@ impl App {
                 self.tab = Tab::Settings;
                 return;
             }
+            Act::NextSong => return self.playing.press(Press::Next),
+            Act::PreviousSong => return self.playing.press(Press::Previous),
             Act::Play if self.tab == Tab::Practice => return self.main_action(),
             Act::Play => return self.toggle_play(),
             Act::Louder | Act::Quieter => {
@@ -1534,6 +1584,15 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Tell the engine how the songs should sound.
+    fn send_sound(&mut self) {
+        self.send(Command::Crossfade(self.set.crossfade as f32));
+        self.send(Command::Level(self.set.level));
+        let on = self.set.eq_on;
+        let eq = self.set.eq();
+        self.send(Command::Equalise(if on { eq } else { [0.0; 10] }));
     }
 
     fn change_speed(&mut self, to: f64) {
@@ -1611,6 +1670,17 @@ impl eframe::App for App {
         self.tick_practice();
         self.handle_keys(ctx);
         self.apply_look(ctx);
+        // The song may only change by itself while someone just listens.
+        let busy = self.way != Way::Listen && self.tab == Tab::Practice
+            || self.practice.is_some()
+            || self.singing.is_some()
+            || self.hearing_take
+            || self.checking.is_some()
+            || self.scrub.is_some()
+            || self.tap_sync.is_some()
+            || self.word_taps.is_some()
+            || self.delay_taps.is_some();
+        self.playing.hold(busy);
 
         self.paint_picture(ctx);
         self.top_bar(ctx);
@@ -1626,6 +1696,7 @@ impl eframe::App for App {
         });
 
         match self.tab {
+            Tab::Player => self.player_screen(ctx),
             Tab::Practice => {
                 self.sing_screen(ctx);
             }
@@ -1671,7 +1742,7 @@ impl eframe::App for App {
             || self.tap_sync.is_some()
             || self.word_taps.is_some()
             || self.delay_taps.is_some();
-        let waiting = self.loading.is_some()
+        let waiting = self.playing.opening()
             || self.map.busy()
             || self.lyrics_rx.is_some()
             || self.scan_rx.is_some();
@@ -1687,6 +1758,9 @@ impl eframe::App for App {
             } else {
                 self.set.fps_away
             }
+        } else if self.tab == Tab::Player && self.is_playing() && looking {
+            // A clock and a line of lyrics need no more.
+            self.set.fps.min(15.0)
         } else if waiting {
             15.0
         } else {
@@ -1716,6 +1790,7 @@ impl App {
                 }
                 for (tab, label) in [
                     (Tab::Library, "Library"),
+                    (Tab::Player, "Player"),
                     (Tab::Practice, "Sing"),
                     (Tab::Words, "Words"),
                     (Tab::Recordings, "Recordings"),
@@ -1741,7 +1816,7 @@ impl App {
                         }
                     });
                 }
-                if self.loading.is_some()
+                if self.playing.opening()
                     || self.lyrics_rx.is_some()
                     || self.search_rx.is_some()
                     || self.dict_rx.is_some()
@@ -2427,6 +2502,8 @@ impl App {
         self.folders = st.folders().unwrap_or_default();
         self.index = Index::new(st.tracks().unwrap_or_default());
         self.found = self.index.search(&self.search);
+        let paths = self.index.tracks.iter().enumerate();
+        self.by_path = paths.map(|(i, t)| (PathBuf::from(&t.path), i)).collect();
     }
 
     /// Look for new, changed and deleted files in the background.
@@ -2452,15 +2529,21 @@ impl App {
         }
     }
 
+    /// Play this track, and then the rest of the list on screen.
     fn play_track(&mut self, i: usize) {
         let path = PathBuf::from(&self.index.tracks[i].path);
         if !path.exists() {
             self.status = format!("File not found: {}", path.display());
             return;
         }
-        self.tab = Tab::Practice;
-        self.open_song(path);
-        self.play_on_load = true;
+        let list = |k: &usize| PathBuf::from(&self.index.tracks[*k].path);
+        let all: Vec<PathBuf> = self.found.iter().map(list).collect();
+        let first = self.found.iter().position(|k| *k == i);
+        self.go_to(Tab::Player);
+        match first {
+            Some(first) => self.open_list(all, first, true),
+            None => self.open_list(vec![path], 0, true),
+        }
     }
 
     fn library_view(&mut self, ui: &mut egui::Ui) {
@@ -2583,6 +2666,18 @@ impl App {
                     if resp.double_clicked() {
                         play = Some(i);
                     }
+                    resp.context_menu(|ui| {
+                        if ui.button("Play").clicked() {
+                            play = Some(i);
+                            ui.close_menu();
+                        }
+                        for (name, soon) in [("Play next", true), ("Add to queue", false)] {
+                            if ui.button(name).clicked() {
+                                self.playing.state().queue.add(PathBuf::from(&t.path), soon);
+                                ui.close_menu();
+                            }
+                        }
+                    });
                 }
             });
         if let Some(i) = play {

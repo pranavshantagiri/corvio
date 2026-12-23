@@ -4,6 +4,22 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### A Player with a queue
+
+**What:** a Player screen with the large cover, lyrics that follow the song (click a line to go there), a queue (double-click, drag to reorder, right-click to remove), shuffle, repeat, next and previous, and the equaliser. A double-click in the library plays that track and then the rest of the list; right-click for "Play next" and "Add to queue". Settings > Playback has fading and equal loudness. Media keys work, and Windows' own controls show the song. N and B go to the next and previous song.
+
+**Why:** Phase 5: a real music player, not only a practice tool.
+
+**How:** a thread of its own (`playing.rs`) opens songs, gets the next one ready early and hands it to the engine, because a minimised window gets no frames. The version without the singer is now worked out while playing instead of being kept as a second copy, so an open song needs half the memory for its sound. The song never changes by itself while someone sings or practises.
+
+**Result:** opening a song takes about 1.4 s for 2:40 of music, but Next is at once, because it is ready. Working out a frame takes 0.4 to 0.5 ms. A test plays real files: it goes on by itself, leaves out a broken file, repeats, goes back, and pauses.
+
+**Found by running the tests four at a time on a busy PC, and fixed:** the music stopped if a song ended before the next was ready, and Pause was ignored while a song was opening.
+
+**Not tested:** real sound by ear, pressing real media keys, playing on while minimised, dragging in the queue. MP3 files still have a short gap from the silence their encoder added.
+
+New package: souvlaki (MIT), for the media keys.
+
 ### Separate windows: measured and decided
 
 **What:** a prototype with four windows without borders that move, snap and roll up, and the code for snapping with its tests.

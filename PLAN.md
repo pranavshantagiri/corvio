@@ -95,14 +95,15 @@ Phases run one after another. A phase is finished when its check passes. Design 
 ## Phase 5: Player (design 4, R4)
 ### 5.1 Playing
 - [ ] Stream from disk instead of loading whole songs
-- [ ] Queue, next, previous, shuffle, repeat; media keys
-- [ ] Gapless, ReplayGain, 10-band EQ, crossfade
+- [x] Queue, next, previous, shuffle, repeat; media keys
+- [x] Gapless, equal loudness, 10-band EQ, crossfade
+- [ ] Cut the silence that MP3 encoders add, so that MP3 albums have no gaps either; check that saved word times still fit
 ### 5.2 Browsing
 - [ ] Library tree, cover wall, track list with sortable columns
 - [ ] Artist and album pages
 - [ ] Playlists with M3U import and export
 ### 5.3 Now playing
-- [ ] Cover page: large cover, track details, synced lyrics, waveform
+- [x] Cover page: large cover, track details, synced lyrics, waveform
 - [ ] Mini player; full-screen lyrics
 - [ ] Read lyrics saved by foobar2000
 

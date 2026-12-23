@@ -15,7 +15,7 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 
 ## Map
 - `crates/corvio-core`: no UI. `audio/` engine, decode, mic; `dsp/`; `lyrics/`; `practice/` session (state machine), coach (ticks, notes, timing), score, take (sing-along: melody, live pitch, line scores, mix); `library.rs` scan and search; `store.rs` SQLite.
-- `crates/corvio-app`: `app.rs` (state, library, words, review; long: grep for `fn`), `app/sing.rs` (singing logic), `app/screen.rs` (what the Sing screen draws), `app/options.rs` (settings screen), `settings.rs` (every setting: add one there and in `fields()`), `theme.rs` (colours, theme files), `controls.rs` (`Key` buttons, `section` panels), `fonts.rs`, `practice.rs` (session to devices), `widgets.rs` (lanes, waveform, lists), `mascot.rs`, `scene.rs` (what moves behind the notes, by song position), `install.rs` (Start menu).
+- `crates/corvio-app`: `app.rs` (state, library, words, review; long: grep for `fn`), `app/sing.rs` (singing logic), `app/screen.rs` (what the Sing screen draws), `app/player.rs` (Player screen), `app/options.rs` (settings screen), `settings.rs` (every setting: add one there and in `fields()`), `theme.rs` (colours, theme files), `controls.rs` (`Key` buttons, `section` panels), `fonts.rs`, `playing.rs` (queue, next song, media keys, on its own thread), `practice.rs` (session to devices), `widgets.rs` (lanes, waveform, lists), `mascot.rs`, `scene.rs` (what moves behind the notes, by song position), `install.rs` (Start menu).
 
 ## Commands
 - Test the core (seconds once built): `cargo test --offline -p corvio-core 2>&1 | grep -E "^error|panicked|test result"`

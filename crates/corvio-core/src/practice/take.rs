@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::audio::buffer::{AudioBuffer, Track};
+use crate::audio::buffer::{AudioBuffer, Quiet, Track};
 use crate::dsp::wsola;
 use crate::dsp::yin::{hz_to_midi, yin, YinConfig};
 use crate::lyrics::align::RATE;
@@ -333,7 +333,10 @@ impl Take {
                     .collect()
             })
             .collect();
-        Track::new(AudioBuffer::new(sr, both), AudioBuffer::mono(sr, voice))
+        Track::new(
+            AudioBuffer::new(sr, both),
+            Quiet::Other(AudioBuffer::mono(sr, voice)),
+        )
     }
 }
 
@@ -481,7 +484,10 @@ mod tests {
         let backing = AudioBuffer::new(44100, vec![vec![0.0; 44100 * 4]; 2]);
         let m = t.mix(&backing);
         assert!((m.original.duration_secs() - 8.0).abs() < 0.05);
-        assert!(m.karaoke.channels[0].iter().any(|x| x.abs() > 0.3));
+        let Quiet::Other(alone) = &m.quiet else {
+            panic!()
+        };
+        assert!(alone.channels[0].iter().any(|x| x.abs() > 0.3));
     }
 
     #[test]

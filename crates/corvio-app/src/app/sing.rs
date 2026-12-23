@@ -431,12 +431,11 @@ impl App {
             let pitch = t.pitch();
             let lines = t.score(&pitch, &notes, &spans);
             // Your own voice over the quiet-singer version, where there is one.
-            let backing = if quiet {
-                &track.karaoke
+            let mix = Arc::new(if quiet {
+                t.mix(&karaoke::make_karaoke(&track.original).0)
             } else {
-                &track.original
-            };
-            let mix = Arc::new(t.mix(backing));
+                t.mix(&track.original)
+            });
             let _ = tx.send((pitch, lines, mix));
         });
         f.rx = Some(rx);

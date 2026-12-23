@@ -4,7 +4,7 @@
 //!
 //! `CORVIO_STEPS="click:Sing;wait:1;shot:sing" cargo test look -- --ignored --nocapture`
 //! writes `sing.png` into `target/look`. Steps, separated by `;`:
-//! `click:name`, `right:name`, `tap:x,y`, `drag:x,y,x,y`, `wheel:x,y,by`,
+//! `open:file or folder`, `click:name`, `right:name`, `tap:x,y`, `drag:x,y,x,y`, `wheel:x,y,by`,
 //! `key:name`, `hold:key,ms`, `type:text`, `wait:secs`, `size:w,h`,
 //! `text:part` (prints matching labels), `cost:secs`, `shot:file`.
 
@@ -47,8 +47,11 @@ impl Look<'_> {
         let app = Harness::builder()
             .with_size(vec2(1200.0, 760.0))
             .with_step_dt(1.0 / 60.0)
-            .wgpu()
-            .build_eframe(|cc| App::new(cc));
+            .build_eframe(|cc| {
+                let mut app = App::new(cc);
+                app.offline();
+                app
+            });
         let mut look = Self {
             app,
             frames: Vec::new(),
@@ -162,6 +165,17 @@ impl Look<'_> {
             let (what, arg) = s.split_once(':').unwrap_or((s, ""));
             let n: Vec<f32> = arg.split(',').filter_map(|x| x.parse().ok()).collect();
             match what {
+                "open" => {
+                    let mut all = songs(arg.as_ref());
+                    all.truncate(40);
+                    self.app.state_mut().open_list(all, 0, true);
+                    for _ in 0..400 {
+                        self.wait(0.05);
+                        if !self.app.state().playing.opening() {
+                            break;
+                        }
+                    }
+                }
                 "click" if !self.click(arg) => println!("MISSING {arg}"),
                 "right" if !self.click_with(arg, PointerButton::Secondary) => {
                     println!("MISSING {arg}");
@@ -226,6 +240,16 @@ impl Look<'_> {
     }
 }
 
+/// A file, or the songs in a folder.
+fn songs(at: &std::path::Path) -> Vec<PathBuf> {
+    let Ok(dir) = std::fs::read_dir(at) else {
+        return vec![at.into()];
+    };
+    let mut all: Vec<_> = dir.flatten().map(|f| f.path()).collect();
+    all.sort();
+    all
+}
+
 #[test]
 #[ignore = "for looking at screens, see the top of this file"]
 fn look() {
@@ -248,4 +272,58 @@ fn every_screen_opens() {
         app.wait(0.05);
         assert!(app.shows(shows), "{tab} shows no {shows}");
     }
+}
+
+#[test]
+fn the_queue_plays_on_by_itself() {
+    use crate::playing::Press;
+    use corvio_core::{audio::buffer::AudioBuffer, practice::take::write_wav, queue::Repeat};
+    let mut look = Look::new();
+    let dir = data_dir();
+    let mut files = Vec::new();
+    for (i, secs) in [1.2f32, 1.2, 30.0].into_iter().enumerate() {
+        let hz = 200.0 * (i + 1) as f32;
+        let turn = std::f32::consts::TAU * hz / 22_050.0;
+        let x = (0..(22_050.0 * secs) as usize).map(|n| (turn * n as f32).sin() * 0.3);
+        let file = dir.join(format!("Tester - Song {i}.wav"));
+        write_wav(&file, &AudioBuffer::mono(22_050, x.collect())).unwrap();
+        files.push(file);
+    }
+    let broken = dir.join("Tester - Broken.wav");
+    std::fs::write(&broken, b"nothing").unwrap();
+    files.insert(1, broken);
+
+    let now = |l: &Look| l.app.state().playing.state().queue.now();
+    let until = |l: &mut Look, what: &str, yes: &dyn Fn(&Look) -> bool| {
+        for _ in 0..200 {
+            if yes(l) {
+                return;
+            }
+            l.wait(0.05);
+        }
+        panic!("waited too long: {what}");
+    };
+    look.click("Player");
+    look.app.state_mut().open_list(files, 0, true);
+    until(&mut look, "first", &|l| {
+        l.shows("Song 0") && l.shows("Pause")
+    });
+    // The broken file is left out, and the rest follow without a hand.
+    until(&mut look, "third", &|l| {
+        now(l) == Some(2) && l.shows("Pause")
+    });
+    assert_eq!(look.app.state().playing.state().queue.list().len(), 3);
+    look.app.state().playing.press(Press::Previous);
+    until(&mut look, "back", &|l| now(l) == Some(1));
+    look.app.state().playing.state().queue.repeat = Repeat::One;
+    // Longer than the song: it repeats.
+    look.wait(2.0);
+    assert_eq!(now(&look), Some(1));
+    assert!(look.shows("Pause"));
+    look.app.state().playing.press(Press::Next);
+    until(&mut look, "next", &|l| now(l) == Some(2));
+    look.app.state().playing.press(Press::Pause);
+    until(&mut look, "pause", &|l| {
+        l.shows("Play") && !l.shows("Pause")
+    });
 }

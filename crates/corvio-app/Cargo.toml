@@ -17,6 +17,11 @@ egui = "0.31"
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
+# Media keys, and the song in Windows' own controls.
+[target.'cfg(windows)'.dependencies]
+souvlaki = { version = "0.9", default-features = false }
+raw-window-handle = "0.6"
+
 # Puts the icon in the Windows program file.
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

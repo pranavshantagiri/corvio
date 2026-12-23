@@ -14,6 +14,9 @@ pub enum Icon {
     Back,
     Next,
     Close,
+    Shuffle,
+    Repeat,
+    RepeatOne,
 }
 
 /// A push button. `on` makes it a switch that stays pressed and lights up.
@@ -217,6 +220,42 @@ fn symbol(ui: &Ui, icon: Icon, c: Pos2, size: f32, ink: Color32) {
         Icon::Next => {
             p.add(tri(c.x - h * 0.15, 1.0));
             bar(c.x + h, h * 0.4);
+        }
+        Icon::Shuffle => {
+            let line = Stroke::new(1.6, ink);
+            for s in [1.0, -1.0] {
+                let at = |x: f32, y: f32| c + Vec2::new(x * h, y * s * h);
+                p.line(
+                    vec![at(-1.3, -0.7), at(-0.6, -0.7), at(0.5, 0.7), at(1.2, 0.7)],
+                    line,
+                );
+                p.line(vec![at(0.8, 0.3), at(1.3, 0.7), at(0.8, 1.1)], line);
+            }
+        }
+        Icon::Repeat | Icon::RepeatOne => {
+            let line = Stroke::new(1.6, ink);
+            let at = |x: f32, y: f32| c + Vec2::new(x * h, y * h);
+            for s in [1.0, -1.0] {
+                p.line(
+                    vec![
+                        at(-1.3 * s, 0.3 * s),
+                        at(-1.3 * s, -0.7 * s),
+                        at(1.1 * s, -0.7 * s),
+                    ],
+                    line,
+                );
+                p.line(
+                    vec![
+                        at(0.7 * s, -1.1 * s),
+                        at(1.2 * s, -0.7 * s),
+                        at(0.7 * s, -0.3 * s),
+                    ],
+                    line,
+                );
+            }
+            if matches!(icon, Icon::RepeatOne) {
+                p.line_segment([at(0.0, -0.3), at(0.0, 0.35)], line);
+            }
         }
         Icon::Close => {
             let d = h * 0.7;

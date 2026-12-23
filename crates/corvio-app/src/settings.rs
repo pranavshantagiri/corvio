@@ -43,6 +43,16 @@ pub struct Settings {
     /// Shortcut keys that differ from the usual ones; see `keys.rs`.
     pub keys: String,
     // Playback
+    pub shuffle: bool,
+    /// "Off", "All" or "One".
+    pub repeat: String,
+    /// Seconds one song fades into the next.
+    pub crossfade: f64,
+    /// Play all songs equally loud.
+    pub level: bool,
+    pub eq_on: bool,
+    /// Decibels for each band, with commas.
+    pub eq: String,
     pub volume: f64,
     pub step: f64,
     pub follow: bool,
@@ -100,6 +110,12 @@ impl Default for Settings {
             output: String::new(),
             mic: String::new(),
             keys: String::new(),
+            shuffle: false,
+            repeat: "Off".into(),
+            crossfade: 0.0,
+            level: false,
+            eq_on: false,
+            eq: String::new(),
             volume: 1.0,
             step: 5.0,
             follow: true,
@@ -159,6 +175,12 @@ impl Settings {
             ("output_device", Text(&mut self.output)),
             ("mic_device", Text(&mut self.mic)),
             ("keys", Text(&mut self.keys)),
+            ("shuffle", Yes(&mut self.shuffle)),
+            ("repeat", Text(&mut self.repeat)),
+            ("crossfade", Num(&mut self.crossfade, 0.0, 12.0)),
+            ("level", Yes(&mut self.level)),
+            ("eq_on", Yes(&mut self.eq_on)),
+            ("eq", Text(&mut self.eq)),
             ("volume", Num(&mut self.volume, 0.0, 1.5)),
             ("step", Num(&mut self.step, 1.0, 30.0)),
             ("follow", Yes(&mut self.follow)),
@@ -177,6 +199,11 @@ impl Settings {
             ("fps_sing", Num(&mut self.fps_sing, 20.0, 60.0)),
             ("fps_away", Num(&mut self.fps_away, 1.0, 30.0)),
         ]
+    }
+
+    pub fn eq(&self) -> [f32; 10] {
+        let mut v = self.eq.split(',').map(|x| x.parse().unwrap_or(0.0));
+        std::array::from_fn(|_| v.next().unwrap_or(0.0f32).clamp(-12.0, 12.0))
     }
 
     pub fn load(store: &Store) -> Self {

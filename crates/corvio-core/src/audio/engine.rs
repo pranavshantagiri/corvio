@@ -13,15 +13,16 @@
 //! pause/play) → linear resampler (source rate → device rate) → device.
 
 use std::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 
-use super::buffer::{AudioBuffer, SharedTrack, Track};
+use super::buffer::{AudioBuffer, Quiet, SharedTrack, Track};
 use crate::dsp::eq::Equaliser;
+use crate::dsp::karaoke::Cancel;
 use crate::dsp::wsola::Wsola;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,8 +35,11 @@ pub enum VocalMode {
 impl VocalMode {
     fn of(self, t: &Track) -> &AudioBuffer {
         match self {
+            VocalMode::Karaoke => match &t.quiet {
+                Quiet::Other(b) => b,
+                _ => &t.original,
+            },
             VocalMode::Original => &t.original,
-            VocalMode::Karaoke => &t.karaoke,
         }
     }
 }
@@ -230,6 +234,10 @@ pub struct Renderer {
     track: Option<SharedTrack>,
     wsola: Option<Box<Wsola>>,
     vocal: VocalMode,
+    /// Takes the voice out; `quiet` is how far, 0 to 1.
+    cancel: Cancel,
+    cancel_rate: u32,
+    quiet: f32,
     /// The song to go on with, and the one fading out.
     next: Option<(SharedTrack, Box<Wsola>)>,
     tail: Option<(SharedTrack, Box<Wsola>)>,
@@ -281,6 +289,9 @@ impl Renderer {
             track: None,
             wsola: None,
             vocal: VocalMode::Original,
+            cancel: Cancel::new(device_rate),
+            cancel_rate: device_rate,
+            quiet: 0.0,
             next: None,
             tail: None,
             tail_gain: 0.0,
@@ -422,6 +433,10 @@ impl Renderer {
             .track
             .as_ref()
             .map_or(self.device_rate, |t| t.original.sample_rate);
+        if rate != self.cancel_rate {
+            self.cancel_rate = rate;
+            self.cancel = Cancel::new(rate);
+        }
         self.step = rate as f64 / self.device_rate as f64 * self.pitch;
         let both = self
             .wsola
@@ -480,6 +495,7 @@ impl Renderer {
             w.hop(self.vocal.of(track));
         }
         let mut f = w.pop().map(|x| x * self.level.of(track));
+        let mut quiet = matches!(track.quiet, Quiet::Cancel);
         if let Some((track, w)) = &mut self.tail {
             if w.needs_hop() {
                 w.hop(self.vocal.of(track));
@@ -488,6 +504,7 @@ impl Renderer {
             self.tail_gain -= step;
             // Equal power: the sum stays as loud as either song.
             let turn = self.tail_gain.max(0.0) * std::f32::consts::FRAC_PI_2;
+            quiet |= matches!(track.quiet, Quiet::Cancel);
             let old = w.pop();
             for (x, o) in f.iter_mut().zip(old) {
                 *x = *x * turn.cos() + o * self.level.of(track) * turn.sin();
@@ -495,6 +512,16 @@ impl Renderer {
             if self.tail_gain <= 0.0 {
                 let done = self.tail.take();
                 self.release(done);
+            }
+        }
+
+        // Over 10 ms, so that the switch does not click.
+        let want = (quiet && self.vocal == VocalMode::Karaoke) as u8 as f32;
+        if want > 0.0 || self.quiet > 0.0 {
+            self.quiet += (want - self.quiet).clamp(-1.0 / 441.0, 1.0 / 441.0);
+            let no_voice = self.cancel.run(f);
+            for (x, q) in f.iter_mut().zip(no_voice) {
+                *x += (q - *x) * self.quiet;
             }
         }
 
@@ -585,9 +612,7 @@ pub struct Engine {
     _stream: Option<cpal::Stream>,
     /// The device in use. Empty for a silent engine.
     pub device: String,
-    commands: rtrb::Producer<Command>,
-    garbage: rtrb::Consumer<Garbage>,
-    status: Arc<EngineStatus>,
+    link: Link,
     device_rate: u32,
 }
 
@@ -618,9 +643,7 @@ impl Engine {
         Ok(Self {
             _stream: Some(stream),
             device: device.name().unwrap_or_default(),
-            commands: cmd_tx,
-            garbage: gb_rx,
-            status,
+            link: Link::new(cmd_tx, gb_rx, status),
             device_rate,
         })
     }
@@ -648,25 +671,62 @@ impl Engine {
         Self {
             _stream: None,
             device: String::new(),
-            commands,
-            garbage,
-            status,
+            link: Link::new(commands, garbage, status),
             device_rate,
         }
     }
 
-    pub fn send(&mut self, cmd: Command) {
-        // The queue holds 256 commands; the UI never sends that many per frame.
-        let _ = self.commands.push(cmd);
+    /// The same engine for another thread.
+    pub fn link(&self) -> Link {
+        self.link.clone()
     }
 
-    pub fn load(&mut self, track: SharedTrack) {
+    pub fn device_rate(&self) -> u32 {
+        self.device_rate
+    }
+}
+
+impl std::ops::Deref for Engine {
+    type Target = Link;
+    fn deref(&self) -> &Link {
+        &self.link
+    }
+}
+
+/// Controls the engine, from any thread but the audio thread, which never
+/// waits for the locks in here.
+#[derive(Clone)]
+pub struct Link {
+    commands: Arc<Mutex<rtrb::Producer<Command>>>,
+    garbage: Arc<Mutex<rtrb::Consumer<Garbage>>>,
+    status: Arc<EngineStatus>,
+}
+
+impl Link {
+    fn new(
+        commands: rtrb::Producer<Command>,
+        garbage: rtrb::Consumer<Garbage>,
+        status: Arc<EngineStatus>,
+    ) -> Self {
+        Self {
+            commands: Arc::new(Mutex::new(commands)),
+            garbage: Arc::new(Mutex::new(garbage)),
+            status,
+        }
+    }
+
+    pub fn send(&self, cmd: Command) {
+        // The queue holds 256 commands; the UI never sends that many per frame.
+        let _ = self.commands.lock().unwrap().push(cmd);
+    }
+
+    pub fn load(&self, track: SharedTrack) {
         let wsola = Box::new(Wsola::new(track.original.sample_rate));
         self.send(Command::Load(track, wsola));
     }
 
     /// Go on with this song when the one playing ends, or with none.
-    pub fn follow(&mut self, track: Option<SharedTrack>) {
+    pub fn follow(&self, track: Option<SharedTrack>) {
         let next = track.map(|t| {
             let wsola = Box::new(Wsola::new(t.original.sample_rate));
             (t, wsola)
@@ -678,13 +738,10 @@ impl Engine {
         &self.status
     }
 
-    pub fn device_rate(&self) -> u32 {
-        self.device_rate
-    }
-
-    /// Drop tracks the audio thread has released. Call once per UI frame.
-    pub fn collect_garbage(&mut self) {
-        while self.garbage.pop().is_ok() {}
+    /// Drop tracks the audio thread has released. Call now and then.
+    pub fn collect_garbage(&self) {
+        let mut g = self.garbage.lock().unwrap();
+        while g.pop().is_ok() {}
     }
 }
 
@@ -712,7 +769,6 @@ fn build<T: SizedSample + FromSample<f32>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::buffer::{AudioBuffer, Track};
 
     fn zero_crossing_hz(x: &[f32], rate: u32) -> f64 {
         let crossings = x.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
@@ -728,7 +784,7 @@ mod tests {
             .map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin() * 0.5)
             .collect();
         let buf = AudioBuffer::new(rate, vec![tone.clone(), tone]);
-        let track = Arc::new(Track::new(buf.clone(), buf));
+        let track = Arc::new(Track::new(buf, Quiet::Same));
         let (mut tx, rx) = rtrb::RingBuffer::new(16);
         let (gtx, _grx) = rtrb::RingBuffer::new(4);
         let status = Arc::new(EngineStatus::default());
@@ -783,6 +839,33 @@ mod tests {
         assert!(jump < 0.03, "{jump}");
     }
 
+    #[test]
+    fn the_singer_is_taken_out_while_playing() {
+        use crate::dsp::karaoke::make_karaoke;
+        let wave = |hz: f32, n: usize| (std::f32::consts::TAU * hz * n as f32 / 48_000.0).sin();
+        let side = |sign: f32| {
+            let x = (0..96_000).map(|n| wave(440.0, n) * 0.4 + sign * wave(660.0, n) * 0.3);
+            x.collect::<Vec<f32>>()
+        };
+        let song = AudioBuffer::new(48_000, vec![side(1.0), side(-1.0)]);
+        let (want, _) = make_karaoke(&song);
+        let (mut tx, rx) = rtrb::RingBuffer::new(16);
+        let (gtx, _keep) = rtrb::RingBuffer::new(4);
+        let mut r = Renderer::new(48_000, rx, gtx, Default::default());
+        let track = Arc::new(Track::new(song, Quiet::Cancel));
+        let _ = tx.push(Command::SetVocal(VocalMode::Karaoke));
+        let _ = tx.push(Command::Load(track, Box::new(Wsola::new(48_000))));
+        let _ = tx.push(Command::Play);
+        let mut out = vec![0f32; 96_000];
+        r.render(&mut out, 2, 0.0);
+        let miss = |lag: usize| {
+            let at = |i: usize| out[(i + lag) * 2] - want.channels[0][i];
+            (20_000..40_000).fold(0f32, |m, i| m.max(at(i).abs()))
+        };
+        let best = (0..3).map(miss).fold(1f32, f32::min);
+        assert!(best < 0.01, "{best}");
+    }
+
     /// Two songs of steady tones after each other, and what is heard.
     fn two_songs(fade: f32) -> (Vec<f32>, Arc<EngineStatus>) {
         let sr = 48_000;
@@ -790,7 +873,7 @@ mod tests {
             let turn = std::f32::consts::TAU * hz / sr as f32;
             let x = (0..sr * secs).map(|i| (turn * i as f32).sin() * 0.5);
             let b = AudioBuffer::mono(sr as u32, x.collect());
-            Arc::new(Track::new(b.clone(), b))
+            Arc::new(Track::new(b, Quiet::Same))
         };
         let (mut tx, rx) = rtrb::RingBuffer::new(16);
         let (gtx, _keep) = rtrb::RingBuffer::new(8);
@@ -849,7 +932,7 @@ mod tests {
 
     fn rig() -> (Renderer, rtrb::Producer<Command>, Arc<EngineStatus>) {
         let buf = AudioBuffer::new(48_000, vec![vec![0.1; 48_000 * 20]]);
-        let track = Arc::new(Track::new(buf.clone(), buf));
+        let track = Arc::new(Track::new(buf, Quiet::Same));
         let (mut tx, rx) = rtrb::RingBuffer::new(16);
         let (gtx, _) = rtrb::RingBuffer::new(4);
         let status = Arc::new(EngineStatus::default());

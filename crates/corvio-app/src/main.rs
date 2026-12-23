@@ -10,6 +10,7 @@ mod keys;
 #[cfg(test)]
 mod look;
 mod mascot;
+mod playing;
 mod practice;
 mod scene;
 mod settings;

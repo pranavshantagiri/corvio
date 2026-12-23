@@ -103,17 +103,27 @@ impl AudioBuffer {
 pub struct Track {
     /// The original mix.
     pub original: AudioBuffer,
-    /// Vocals reduced via centre-channel cancellation (see `dsp::karaoke`).
-    pub karaoke: AudioBuffer,
+    pub quiet: Quiet,
     /// Multiply by this to hear it as loud as other songs.
     pub gain: f32,
 }
 
+/// What is heard with the singer turned off.
+#[derive(Debug)]
+pub enum Quiet {
+    /// The song itself: its voice can't be taken out.
+    Same,
+    /// Worked out while playing (see `dsp::karaoke`).
+    Cancel,
+    /// Something else, such as a recorded voice alone.
+    Other(AudioBuffer),
+}
+
 impl Track {
-    pub fn new(original: AudioBuffer, karaoke: AudioBuffer) -> Self {
+    pub fn new(original: AudioBuffer, quiet: Quiet) -> Self {
         Self {
             original,
-            karaoke,
+            quiet,
             gain: 1.0,
         }
     }

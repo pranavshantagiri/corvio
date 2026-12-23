@@ -356,6 +356,16 @@ impl App {
             "Playback" => {
                 num(ui, "Arrow keys move", &mut s.step, 1.0..=30.0, 1.0, " s");
                 yes(ui, "Lyrics follow the song", &mut s.follow);
+                num(
+                    ui,
+                    "Fade into the next song",
+                    &mut s.crossfade,
+                    0.0..=12.0,
+                    1.0,
+                    " s",
+                );
+                yes(ui, "Equal loudness", &mut s.level);
+                self.send_sound();
             }
             "Singing" => {
                 num(

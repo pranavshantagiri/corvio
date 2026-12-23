@@ -76,27 +76,47 @@ impl Biquad {
     }
 }
 
+/// Takes the voice out of one frame at a time, so that a player needs no
+/// second copy of the song.
+#[derive(Clone, Copy)]
+pub struct Cancel {
+    /// Two cascaded Butterworth sections = 4th-order low-pass at 160 Hz.
+    low: [Biquad; 2],
+}
+
+impl Cancel {
+    pub fn new(sample_rate: u32) -> Self {
+        let lp = Biquad::lowpass(sample_rate, 160.0, std::f32::consts::FRAC_1_SQRT_2);
+        Self { low: [lp; 2] }
+    }
+
+    #[inline]
+    pub fn run(&mut self, [a, b]: [f32; 2]) -> [f32; 2] {
+        let side = 0.5 * (a - b);
+        let low = self.low[0].process(0.5 * (a + b));
+        let low = self.low[1].process(low);
+        [side + low, low - side]
+    }
+}
+
+/// Whether the voice can be taken out. Not from mono files, nor from mono
+/// recordings stored as two identical channels (most music before ~1967):
+/// L-R would cancel the whole song, not just the voice.
+pub fn can_cancel(src: &AudioBuffer) -> bool {
+    src.num_channels() >= 2 && centre_ratio(src) <= 0.985
+}
+
 /// Returns `(karaoke_buffer, available)`. For mono input the original is
 /// returned with `available = false`.
 pub fn make_karaoke(src: &AudioBuffer) -> (AudioBuffer, bool) {
-    // Mono files, and mono recordings stored as two identical channels (most
-    // music before ~1967): L-R would cancel the whole song, not just the voice.
-    if src.num_channels() < 2 || centre_ratio(src) > 0.985 {
+    if !can_cancel(src) {
         return (src.clone(), false);
     }
+    let mut cancel = Cancel::new(src.sample_rate);
     let (l, r) = (&src.channels[0], &src.channels[1]);
-    // Two cascaded Butterworth sections = 4th-order low-pass at 160 Hz.
-    let mut lp1 = Biquad::lowpass(src.sample_rate, 160.0, std::f32::consts::FRAC_1_SQRT_2);
-    let mut lp2 = lp1;
-    let mut out_l = Vec::with_capacity(l.len());
-    let mut out_r = Vec::with_capacity(l.len());
-    for (&a, &b) in l.iter().zip(r) {
-        let side = 0.5 * (a - b);
-        let low = lp2.process(lp1.process(0.5 * (a + b)));
-        out_l.push(side + low);
-        out_r.push(-side + low);
-    }
-    (AudioBuffer::new(src.sample_rate, vec![out_l, out_r]), true)
+    let out = l.iter().zip(r).map(|(a, b)| cancel.run([*a, *b]));
+    let (l, r) = out.map(|[a, b]| (a, b)).unzip();
+    (AudioBuffer::new(src.sample_rate, vec![l, r]), true)
 }
 
 /// Mono "vocal guide" used as the scoring reference: the mid (centre)
