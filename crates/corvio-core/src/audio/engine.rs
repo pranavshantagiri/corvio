@@ -67,7 +67,10 @@ pub enum RegionMode {
 }
 
 /// What the audio thread hands back to be freed elsewhere.
-type Garbage = (Option<SharedTrack>, Option<Box<Wsola>>);
+type Garbage = (Option<SharedTrack>, Option<Box<Wsola>>, Option<Tones>);
+
+/// Notes for the engine to hum: from and to in source frames, and hertz.
+pub type Tones = Arc<Vec<(f64, f64, f32)>>;
 
 /// A span of the song in *source* frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +108,9 @@ pub enum Command {
     /// Strike a note of this many hertz, like a key on a piano. It is heard
     /// over the song, or without one, and fades by itself.
     Strike(f32),
+    /// Hum these notes along with the song, in its key and at its speed, until
+    /// told otherwise or another song begins.
+    Hum(Option<Tones>),
 }
 
 /// Which part of the song is heard when. Written once per audio block.
@@ -276,6 +282,13 @@ pub struct Renderer {
     note_step: f32,
     note: f32,
     note_want: f32,
+
+    // The hummed part: the notes, the next one to end, and the same as above.
+    tones: Option<Tones>,
+    tone: usize,
+    hum_at: f32,
+    hum_step: f32,
+    hum: f32,
 }
 
 impl Renderer {
@@ -320,6 +333,11 @@ impl Renderer {
             note_step: 0.0,
             note: 0.0,
             note_want: 0.0,
+            tones: None,
+            tone: 0,
+            hum_at: 0.0,
+            hum_step: 0.0,
+            hum: 0.0,
         }
     }
 
@@ -333,14 +351,16 @@ impl Renderer {
                 Command::Crossfade(secs) => self.crossfade = secs.clamp(0.0, 12.0),
                 Command::Level(on) => self.level = Level(on),
                 Command::Equalise(db) => self.eq.set(&db),
+                Command::Hum(tones) => self.set_tones(tones),
                 Command::Load(track, mut wsola) => {
+                    self.set_tones(None);
                     let (next, tail) = (self.next.take(), self.tail.take());
                     self.release(next);
                     self.release(tail);
                     wsola.reset(0.0);
                     // Hand the old song back to be freed off the RT thread.
                     let old = (self.track.replace(track), self.wsola.replace(wsola));
-                    let _ = self.garbage.push(old);
+                    let _ = self.garbage.push((old.0, old.1, None));
                     self.phase = 0.0;
                     self.a = [0.0; 2];
                     self.b = [0.0; 2];
@@ -396,10 +416,45 @@ impl Renderer {
         }
     }
 
+    fn set_tones(&mut self, tones: Option<Tones>) {
+        if let Some(old) = std::mem::replace(&mut self.tones, tones) {
+            if let Err(rtrb::PushError::Full(old)) = self.garbage.push((None, None, Some(old))) {
+                std::mem::forget(old);
+            }
+        }
+        self.tone = 0;
+    }
+
+    /// The next sample of the hummed part, at `pos` in the song.
+    fn hum(&mut self, pos: f64) -> f32 {
+        let Some(tones) = &self.tones else {
+            return 0.0;
+        };
+        while tones.get(self.tone).is_some_and(|t| t.1 <= pos) {
+            self.tone += 1;
+        }
+        let on = tones.get(self.tone).filter(|t| t.0 <= pos);
+        if let Some(t) = on {
+            let step = t.2 * self.pitch as f32 / self.device_rate as f32;
+            // A quick slide between notes, as a voice would.
+            self.hum_step = if self.hum < 1e-3 {
+                step
+            } else {
+                self.hum_step + (step - self.hum_step) * (200.0 / self.device_rate as f32)
+            };
+        }
+        let want = if on.is_some() { 0.13 } else { 0.0 };
+        self.hum += (want - self.hum) * (120.0 / self.device_rate as f32);
+        self.hum_at = (self.hum_at + self.hum_step).fract();
+        let w = self.hum_at * std::f32::consts::TAU;
+        let v = w.sin() + 0.4 * (2.0 * w).sin() + 0.2 * (3.0 * w).sin();
+        v * self.hum * self.gain * self.volume
+    }
+
     /// Have a song freed off this thread.
     fn release(&mut self, old: Option<(SharedTrack, Box<Wsola>)>) {
         if let Some((t, w)) = old {
-            if let Err(rtrb::PushError::Full(old)) = self.garbage.push((Some(t), Some(w))) {
+            if let Err(rtrb::PushError::Full(old)) = self.garbage.push((Some(t), Some(w), None)) {
                 // Freeing here could stutter; losing it is only memory.
                 std::mem::forget(old);
             }
@@ -421,6 +476,7 @@ impl Renderer {
             self.release(old);
         }
         self.from = 0.0;
+        self.set_tones(None);
         self.apply_rate();
         self.status.followed.fetch_add(1, Ordering::Release);
     }
@@ -567,8 +623,15 @@ impl Renderer {
         let now = self.status.epoch.elapsed().as_secs_f64();
         let first = self.wsola.as_ref().map_or(0.0, |w| w.next_sample());
         let mut peak = 0.0f32;
+        let rate = self.track.as_ref().map_or(0, |t| t.original.sample_rate);
+        let along = rate as f64 / self.device_rate as f64 * self.speed;
+        let mut pos = first;
+        if let Some(t) = &self.tones {
+            self.tone = t.partition_point(|t| t.1 <= pos);
+        }
         for frame in out.chunks_mut(channels) {
-            let n = self.strike();
+            let n = self.strike() + self.hum(pos);
+            pos += along;
             let s = [
                 self.a[0] + (self.b[0] - self.a[0]) * self.phase as f32 + n,
                 self.a[1] + (self.b[1] - self.a[1]) * self.phase as f32 + n,
@@ -959,6 +1022,37 @@ mod tests {
             // It never runs past the sound that exists.
             assert!((at(5.0) - 2.0 * speed).abs() < 0.005, "{}", at(5.0));
         }
+    }
+
+    #[test]
+    fn hums_the_part_in_the_songs_key_and_time() {
+        let (mut r, mut tx, _) = rig();
+        // Half speed, an octave up: 220 Hz from 1 s is heard as 440 from 2 s.
+        let sr = 48_000.0;
+        let tones = vec![(sr, 1.5 * sr, 220.0f32)];
+        let _ = tx.push(Command::SetSpeed(0.5));
+        let _ = tx.push(Command::SetPitch(12.0));
+        let _ = tx.push(Command::Hum(Some(Arc::new(tones))));
+        let _ = tx.push(Command::Play);
+        let mut heard = Vec::new();
+        let mut out = vec![0.0f32; 960];
+        for _ in 0..400 {
+            let at = r.wsola.as_ref().map_or(0.0, |w| w.next_sample());
+            r.render(&mut out, 2, 0.0);
+            heard.push((at / sr, r.hum, r.hum_step));
+        }
+        for (at, hum, step) in heard {
+            if (1.1..1.45).contains(&at) {
+                assert!(hum > 0.1, "silent at {at}");
+                assert!((step * 48_000.0 - 440.0).abs() < 1.0, "{step} at {at}");
+            }
+            if !(0.98..1.6).contains(&at) {
+                assert!(hum < 0.01, "hums at {at}");
+            }
+        }
+        let _ = tx.push(Command::Hum(None));
+        r.render(&mut out, 2, 0.0);
+        assert!(r.tones.is_none());
     }
 
     #[test]

@@ -4,6 +4,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Harmony, the part without a screen
+
+**What:** the core finds a song's key, writes a second voice about a third above or below the lead that fits the scale and the chord sounding at that moment, and can hum it along with the song. It notices when a singer slips onto the lead, and judges each move between two notes: clean, late, past the note, a slow slide, or never there. **Nothing of this is on the screen yet.**
+
+**Why:** Phase 6.
+
+**Result:** over 30 real songs the song itself plays the notes of these parts at 35% (above) and 43% (below) of its strongest note, plain thirds at 28% and the lead at 88%. Nearly every note of the part above is in the scale found. `harmony_check` repeats this.
+
+**Checked:** made-up singers with known mistakes, chords in all 24 keys, and the hum's pitch and timing at half speed an octave up.
+
+**Known limits:** each moment is judged from 0.74 s of sound, so quick chord changes blur, and chord notes that sound only above 600 Hz are not heard. **Not tested:** whether the keys are right, for which there is no reference, and how the parts sound to a musician.
+
 ### Songs open more than twice as fast
 
 **What:** a song is decoded, and listened to for its words, on several cores: at most half of them, 8 at the most. The work is cut into the same pieces on every computer, so the result is too.

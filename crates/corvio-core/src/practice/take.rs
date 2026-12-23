@@ -179,6 +179,32 @@ pub struct LineScore {
     pub sung: f32,
     /// Average semitones above (+) or below (-) the note, when near it.
     pub lean: f32,
+    /// With a harmony part: share of it sung on the lead's notes, 0..100.
+    pub slips: f32,
+}
+
+/// How the voice got from one note to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveKind {
+    Clean,
+    /// Arrived late.
+    Late,
+    /// Went past the note first.
+    Past,
+    /// Slid for a long time.
+    Slow,
+    /// Never arrived.
+    Missed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Move {
+    /// Song time of the new note, and the note.
+    pub at: f64,
+    pub to: i32,
+    /// 0..100.
+    pub score: f32,
+    pub kind: MoveKind,
 }
 
 impl LineScore {
@@ -186,6 +212,8 @@ impl LineScore {
     pub fn advice(&self) -> &'static str {
         if self.sung < 45.0 {
             "Much of this line was silent"
+        } else if self.slips > 25.0 {
+            "Slipped onto the lead"
         } else if self.score >= 80.0 {
             "On the notes"
         } else if self.lean > 0.35 {
@@ -252,8 +280,115 @@ impl Take {
                     score: 100.0 * hit / frames as f32,
                     sung: 100.0 * sung as f32 / frames as f32,
                     lean: lean / near.max(1) as f32,
+                    slips: 0.0,
                 });
             }
+        }
+        out
+    }
+
+    /// How much of each scored line was sung on the lead's notes instead of
+    /// the harmony's, which is the usual mistake.
+    pub fn find_slips(
+        &self,
+        pitch: &[Point],
+        notes: &[Note],
+        lead: &[Note],
+        spans: &[(f64, f64)],
+        lines: &mut [LineScore],
+    ) {
+        for l in lines {
+            let (a, b) = spans[l.line];
+            let from = pitch.partition_point(|p| p.0 < a);
+            let (mut all, mut off) = (0, 0);
+            for p in pitch[from..].iter().take_while(|p| p.0 < b) {
+                let at = |notes| {
+                    let n = note_at(notes, p.0, 0.0)?;
+                    let target = (n.midi + self.key) as f32;
+                    Some((fold(p.1, target) - target).abs())
+                };
+                if let (Some(own), Some(other)) = (at(notes), at(lead)) {
+                    all += 1;
+                    off += (other < 0.7 && own > 1.5) as usize;
+                }
+            }
+            l.slips = 100.0 * off as f32 / all.max(1) as f32;
+        }
+    }
+
+    /// Judge every move between two notes sung in one breath: does it arrive
+    /// in time, without going past the note or sliding for long?
+    pub fn moves(&self, pitch: &[Point], notes: &[Note]) -> Vec<Move> {
+        // Times are as heard by the singer, so a slowed song allows more.
+        let real = |t: f64| t / self.speed;
+        let mut out = Vec::new();
+        for w in notes.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let joined = b.start - a.end < 0.12 && a.midi != b.midi && b.end - b.start > 0.12;
+            if !joined || b.start < self.start || b.start > self.end - 0.1 {
+                continue;
+            }
+            let (old, new) = ((a.midi + self.key) as f32, (b.midi + self.key) as f32);
+            let up = (new - old).signum();
+            let (t0, t1) = (
+                a.start.max(b.start - 0.45 * self.speed),
+                (b.start + 0.45 * self.speed).min(b.end),
+            );
+            let i = pitch.partition_point(|p| p.0 < t0);
+            let j = pitch.partition_point(|p| p.0 < t1);
+            // How far above the new note, in the octave nearest the two.
+            let path: Vec<(f64, f32)> = pitch[i..j]
+                .iter()
+                .map(|p| (p.0, fold(p.1, (old + new) * 0.5) - new))
+                .collect();
+            // Silent for most of it: that is for the note score.
+            if (path.len() as f64) < real(t1 - t0) / HOP * 0.4 {
+                continue;
+            }
+            // There, and still there a moment later.
+            let on = |x: f32| x.abs() < 0.6;
+            let lands = (0..path.len()).find(|&k| {
+                let soon = path[k..]
+                    .iter()
+                    .take_while(|p| real(p.0 - path[k].0) < 0.06);
+                let (n, ok) = soon.fold((0, 0), |(n, ok), p| (n + 1, ok + on(p.1) as usize));
+                on(path[k].1) && n >= 3 && ok * 5 >= n * 4
+            });
+            let Some(k) = lands else {
+                out.push(Move {
+                    at: b.start,
+                    to: b.midi,
+                    score: 0.0,
+                    kind: MoveKind::Missed,
+                });
+                continue;
+            };
+            let late = real(path[k].0 - b.start);
+            let left = path[..k]
+                .iter()
+                .rev()
+                .find(|p| (p.1 - (old - new)).abs() < 0.6);
+            // Already on the way when we began to look: since then.
+            let slide = real(path[k].0 - left.unwrap_or(&path[0]).0);
+            // Vibrato swings by half a semitone or so; this is more.
+            let past = path[..k].iter().map(|p| p.1 * up).fold(0f32, f32::max);
+            let costs = [
+                (MoveKind::Late, ((late - 0.1) / 0.25) as f32),
+                (MoveKind::Past, (past - 0.8) / 1.5),
+                (MoveKind::Slow, ((slide - 0.15) / 0.3) as f32),
+            ]
+            .map(|(k, c)| (k, c.clamp(0.0, 1.0)));
+            let kept: f32 = costs.iter().map(|c| 1.0 - c.1 * 0.8).product();
+            let worst = costs.iter().max_by(|x, y| x.1.total_cmp(&y.1));
+            out.push(Move {
+                at: b.start,
+                to: b.midi,
+                score: 100.0 * kept,
+                kind: match worst {
+                    Some((k, c)) if *c > 0.25 => *k,
+                    _ => MoveKind::Clean,
+                },
+            });
         }
         out
     }
@@ -488,6 +623,99 @@ mod tests {
             panic!()
         };
         assert!(alone.channels[0].iter().any(|x| x.abs() > 0.3));
+    }
+
+    /// Moves from C4 to E4 in different ways.
+    #[test]
+    fn moves_are_judged() {
+        let note = |start: f64, end, midi| Note { start, end, midi };
+        let notes = [note(1.0, 2.0, 60), note(2.0, 3.0, 64)];
+        // The pitch at `t`, sung through the whole recorder and pitch finder.
+        let judge = |speed: f64, sing: &dyn Fn(f64) -> f64| {
+            let sr = 16_000;
+            let mut turn = 0.0;
+            let voice = (0..(4.0 / speed * sr as f64) as usize).map(|i| {
+                let midi = sing(i as f64 / sr as f64 * speed);
+                turn += 440.0 * 2f64.powf((midi - 69.0) / 12.0) / sr as f64;
+                let w = turn * std::f64::consts::TAU;
+                (0.4 * w.sin() + 0.2 * (2.0 * w).sin()) as f32
+            });
+            let take = Take {
+                voice: std::sync::Arc::new(voice.collect()),
+                voice_sr: sr,
+                start: 0.0,
+                end: 4.0,
+                speed,
+                key: 0,
+                shift: 0.0,
+            };
+            let m = take.moves(&take.pitch(), &notes);
+            assert_eq!(m.len(), 1);
+            m[0]
+        };
+        // A slide from 60 to 64 between two times.
+        let slide = |a: f64, b: f64| move |t: f64| 60.0 + 4.0 * ((t - a) / (b - a)).clamp(0.0, 1.0);
+        for speed in [1.0, 0.7] {
+            let m = judge(speed, &slide(1.97, 2.03));
+            assert!(m.kind == MoveKind::Clean && m.score > 90.0, "{m:?}");
+            // An octave lower is the same tune.
+            let m = judge(speed, &|t| slide(1.97, 2.03)(t) - 12.0);
+            assert_eq!(m.kind, MoveKind::Clean);
+        }
+        let shake = |t: f64| slide(1.97, 2.03)(t) + 0.4 * (t * 6.0 * 6.28).sin();
+        assert_eq!(judge(1.0, &shake).kind, MoveKind::Clean);
+        assert_eq!(judge(1.0, &slide(2.24, 2.28)).kind, MoveKind::Late);
+        assert_eq!(judge(1.0, &slide(1.7, 2.1)).kind, MoveKind::Slow);
+        assert_eq!(judge(1.0, &|_| 60.0).kind, MoveKind::Missed);
+        let past = |t: f64| {
+            if (2.0..2.1).contains(&t) {
+                66.5
+            } else {
+                slide(1.99, 2.0)(t)
+            }
+        };
+        assert_eq!(judge(1.0, &past).kind, MoveKind::Past);
+    }
+
+    #[test]
+    fn slipping_onto_the_lead_is_noticed() {
+        let lead: Vec<Note> = (0..8)
+            .map(|i| Note {
+                start: i as f64 * 0.5,
+                end: i as f64 * 0.5 + 0.45,
+                midi: 60 + i % 3,
+            })
+            .collect();
+        let part: Vec<Note> = lead
+            .iter()
+            .map(|n| Note {
+                midi: n.midi + 4,
+                ..*n
+            })
+            .collect();
+        let take = Take {
+            voice: Default::default(),
+            voice_sr: 16_000,
+            start: 0.0,
+            end: 4.0,
+            speed: 1.0,
+            key: 2,
+            shift: 0.0,
+        };
+        let spans = [(0.0, 2.0), (2.0, 4.0)];
+        // The part in the first line, the lead in the second.
+        let pitch: Vec<Point> = (0..400)
+            .filter_map(|i| {
+                let t = i as f64 * 0.01;
+                let own = if t < 2.0 { &part } else { &lead };
+                Some((t, note_at(own, t, 0.0)?.midi as f32 + 2.1))
+            })
+            .collect();
+        let mut lines = take.score(&pitch, &part, &spans);
+        take.find_slips(&pitch, &part, &lead, &spans, &mut lines);
+        assert!(lines[0].score > 90.0 && lines[0].slips < 5.0, "{lines:?}");
+        assert!(lines[1].score < 30.0 && lines[1].slips > 90.0, "{lines:?}");
+        assert_eq!(lines[1].advice(), "Slipped onto the lead");
     }
 
     #[test]
