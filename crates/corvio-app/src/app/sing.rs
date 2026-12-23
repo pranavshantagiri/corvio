@@ -39,6 +39,9 @@ pub(super) struct Singing {
     pub(super) lead: Vec<f64>,
     pub(super) seen: u64,
     pub(super) heard: bool,
+    /// Singing part of the finished take again: the line, and the song time
+    /// to replace.
+    pub(super) retake: Option<(usize, f64, f64)>,
 }
 
 pub(super) struct Finished {
@@ -48,6 +51,8 @@ pub(super) struct Finished {
     pub(super) mix: Option<SharedTrack>,
     pub(super) rx: Option<Receiver<Analysis>>,
     pub(super) saved: Option<PathBuf>,
+    /// The take before its last retake.
+    pub(super) before: Option<Take>,
 }
 
 type Analysis = (Vec<Point>, Vec<LineScore>, SharedTrack);
@@ -200,21 +205,72 @@ impl App {
         let Some(duration) = self.song.as_ref().map(|s| s.duration) else {
             return;
         };
+        if self.record(from.max(0.0), duration, self.speed) {
+            self.finished_take = None;
+            self.status = "Recording. Use headphones.".into();
+        }
+    }
+
+    /// The song time of line `i` in the finished take, if it is all there.
+    /// Starts a touch early, as singers do, and leaves room for the next.
+    pub(super) fn retakeable(&self, i: usize) -> Option<(f64, f64)> {
+        let t = &self.finished_take.as_ref()?.take;
+        let (a, b) = self.lyrics.span(i)?;
+        let (from, to) = (a - 0.15, b - 0.15);
+        (to > from + 0.3 && from >= t.start - 0.2 && to <= t.end + 0.1).then_some((from, to))
+    }
+
+    /// Sing line `i` of the finished take again, at the speed and key it was
+    /// sung in.
+    pub(super) fn retake_line(&mut self, i: usize) {
+        let Some((from, to)) = self.retakeable(i) else {
+            return;
+        };
+        let Some((speed, key)) = self
+            .finished_take
+            .as_ref()
+            .map(|f| (f.take.speed, f.take.key))
+        else {
+            return;
+        };
+        let start = (from - self.set.run_up.max(1.0) * speed).max(0.0);
+        if self.record(start, to + 0.15, speed) {
+            self.send(Command::SetPitch(key as f64));
+            if let Some(s) = &mut self.singing {
+                s.retake = Some((i, from, to));
+            }
+            self.selected = Some(i);
+            self.status = format!("Line {} again. Use headphones.", i + 1);
+        }
+    }
+
+    /// Put the last retake back as it was.
+    pub(super) fn undo_retake(&mut self) {
+        self.leave_take();
+        if let Some(f) = &mut self.finished_take {
+            if let Some(old) = f.before.take() {
+                f.take = old;
+                self.analyse_take();
+                self.status = "Retake undone".into();
+            }
+        }
+    }
+
+    /// Record from `start` to `end`. False if there is nothing to do it with.
+    fn record(&mut self, start: f64, end: f64, speed: f64) -> bool {
         self.leave_take();
         if self.engine.is_none() {
             self.status = "No sound output found.".into();
-            return;
+            return false;
         }
         let Some(mut mic) = self.open_mic() else {
-            return;
+            return false;
         };
         self.checking = None;
-        self.finished_take = None;
         self.loop_line = false;
-        let start = from.max(0.0);
         let region = Region {
             start: self.secs_to_frame(start),
-            end: self.secs_to_frame(duration),
+            end: self.secs_to_frame(end),
             mode: RegionMode::Once,
         };
         let seen = self
@@ -222,6 +278,7 @@ impl App {
             .as_ref()
             .map_or(0, |e| e.status().segments_finished());
         mic.cue(start);
+        self.send(Command::SetSpeed(speed));
         self.send(Command::PlayRegion(region));
         self.singing = Some(Singing {
             live: LivePitch::new(mic.sample_rate()),
@@ -229,13 +286,14 @@ impl App {
             rec: Vec::new(),
             trace: Vec::new(),
             start,
-            speed: self.speed,
+            speed,
             started: std::time::Instant::now(),
             lead: Vec::new(),
             seen,
             heard: false,
+            retake: None,
         });
-        self.status = "Recording. Use headphones.".into();
+        true
     }
 
     pub(super) fn tick_singing(&mut self) {
@@ -298,6 +356,33 @@ impl App {
         let lead = s.lead.get(s.lead.len() / 2).copied().unwrap_or(0.0);
         let sr = s.mic.sample_rate();
         self.mic = Some(s.mic);
+        let shift = lead + MIC_DELAY + self.set.voice_delay;
+        if let Some((line, from, to)) = s.retake {
+            self.send(Command::SetSpeed(self.speed));
+            self.send(Command::SetPitch(self.pitch as f64));
+            // Stopped before the end: keep the old line.
+            if end < to - 0.1 {
+                self.status = format!("Line {} kept as it was", line + 1);
+                return;
+            }
+            if let Some(f) = &mut self.finished_take {
+                let new = Take {
+                    voice: Arc::new(s.rec),
+                    voice_sr: sr,
+                    start: s.start,
+                    end,
+                    speed: s.speed,
+                    key: f.take.key,
+                    shift,
+                };
+                let old = f.take.clone();
+                f.take.join(&new, from, to);
+                f.before = Some(old);
+                self.status = format!("Line {} replaced", line + 1);
+                self.analyse_take();
+            }
+            return;
+        }
         if s.rec.len() < sr as usize || end - s.start < 1.0 {
             self.status = "Too short to keep.".into();
             return;
@@ -310,13 +395,14 @@ impl App {
                 end,
                 speed: s.speed,
                 key: self.pitch,
-                shift: lead + MIC_DELAY + self.set.voice_delay,
+                shift,
             },
             trace: s.trace,
             lines: Vec::new(),
             mix: None,
             rx: None,
             saved: None,
+            before: None,
         });
         self.analyse_take();
         self.status = "Take finished".into();

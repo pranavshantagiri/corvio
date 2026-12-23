@@ -4,6 +4,12 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Retake one line
+- **What:** after a Karaoke take, "Retake line" sings the chosen line again, with the usual run-up, at the take's own speed and key. Only that line is replaced, faded over 30 ms at both ends. "Undo retake" brings the last version back. Stopping early keeps the old line.
+- **Why:** one bad line should not cost a whole take.
+- **Checked:** a test with a wrong line, a second microphone at another rate and a different start: the line's score rises above 90, everything before it is unchanged and the joins do not click. In the app, line 2 was retaken and undone with the stand-in voice.
+- **Not tested:** by ear, and with a real voice. A singer who moves closer to the microphone will sound louder in the new line; levels are not matched.
+
 ### Crovious talks to you
 - **What:** he says hey, introduces himself, greets people who come back, and chats. Most of his lines are new or rewritten.
 - **Why:** the owner found "I'm Crovious." stiff. The old lines were one-liners about himself; now he speaks to the person in front of him.

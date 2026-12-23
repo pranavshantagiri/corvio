@@ -594,7 +594,9 @@ impl App {
         let average = f.lines.iter().map(|l| l.score).sum::<f32>() / f.lines.len().max(1) as f32;
         let mut hear = None;
         let (mut save, mut nudge, mut solo) = (false, 0.0, false);
-        let mut drill = None;
+        let undo = f.before.is_some();
+        let chosen = self.selected.filter(|&i| self.retakeable(i).is_some());
+        let (mut drill, mut again, mut back) = (None, None, false);
         section(
             ui,
             "Take",
@@ -617,6 +619,15 @@ impl App {
                     solo = ui.switch(&mut self.only_me, "Voice only").changed();
                     let k = Key::new(if saved { "Saved" } else { "Save WAV" });
                     save = ui.add_enabled(ready && !saved, k).clicked();
+                    if let Some(i) = chosen {
+                        let k = Key::new(format!("Retake line {}", i + 1));
+                        if ui.add_enabled(ready, k).clicked() {
+                            again = Some(i);
+                        }
+                    }
+                    if undo {
+                        back = ui.add_enabled(ready, Key::new("Undo retake")).clicked();
+                    }
                     ui.add_space(10.0);
                     ui.label(RichText::new("Voice delay").weak());
                     if ui.key("-").on_hover_text("Voice sounds early").clicked() {
@@ -638,6 +649,9 @@ impl App {
                         ui.label(RichText::new(w.advice()).weak());
                         if ui.key("Learn line").clicked() {
                             drill = Some(w.line);
+                        }
+                        if ready && chosen != Some(w.line) && ui.key("Retake").clicked() {
+                            again = Some(w.line);
                         }
                     });
                 }
@@ -666,8 +680,17 @@ impl App {
             self.set.voice_delay = (self.set.voice_delay + nudge).clamp(-0.5, 0.5);
             if let Some(f) = &mut self.finished_take {
                 f.take.shift += nudge;
+                if let Some(b) = &mut f.before {
+                    b.shift += nudge;
+                }
             }
             self.analyse_take();
+        }
+        if back {
+            self.undo_retake();
+        }
+        if let Some(i) = again {
+            self.retake_line(i);
         }
         if let Some(i) = drill {
             self.leave_take();

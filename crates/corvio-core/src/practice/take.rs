@@ -258,6 +258,31 @@ impl Take {
         out
     }
 
+    /// Sing `from` to `to` (song time) again: that part of `new` replaces
+    /// this one's, faded over 30 ms at each end so the joins can't be heard.
+    /// Both must have the same speed.
+    pub fn join(&mut self, new: &Take, from: f64, to: f64) {
+        let sr = self.voice_sr as f64;
+        let place = |t: &Take, at: f64| (at - t.start) / t.speed + t.shift;
+        let (a, b) = (place(self, from) * sr, place(self, to) * sr);
+        let a = a.max(0.0) as usize;
+        // The old recording may have stopped early.
+        let b = (b.max(0.0) as usize).min(self.voice.len());
+        let first = place(new, from) * new.voice_sr as f64;
+        let step = new.voice_sr as f64 / sr;
+        let fade = 0.03 * sr;
+        let voice = std::sync::Arc::make_mut(&mut self.voice);
+        for i in a..b {
+            let pos = first + (i - a) as f64 * step;
+            let (k, f) = (pos.max(0.0) as usize, pos.max(0.0).fract() as f32);
+            let s = |k: usize| new.voice.get(k).copied().unwrap_or(0.0);
+            let fresh = s(k) + (s(k + 1) - s(k)) * f;
+            let near = (i - a).min(b - 1 - i) as f64;
+            let mix = (near / fade).min(1.0) as f32;
+            voice[i] = voice[i] * (1.0 - mix) + fresh * mix;
+        }
+    }
+
     /// Render the take in real time. `original` of the result is voice plus
     /// `backing`; `karaoke` is the voice alone, so the player can switch
     /// between them while playing.
@@ -409,6 +434,38 @@ mod tests {
         assert_eq!(flat[0].advice(), "A little low", "{flat:?}");
         let quiet = run(&take(vec![0.0; 192_000], 48_000, 0.0, 1.0));
         assert_eq!(quiet[0].score, 0.0);
+    }
+
+    #[test]
+    fn a_line_sung_again_replaces_only_that_line() {
+        let notes = melody(&voice(&TUNE, 44100), 44100, &[1.0; 400]);
+        // The second line is three semitones out.
+        let mut wrong = TUNE;
+        wrong[2].0 += 3.0;
+        wrong[3].0 += 3.0;
+        let mut t = take(voice(&wrong, 48_000), 48_000, 0.0, 1.0);
+        let old = t.clone();
+        // Sung again from a second before it, on another microphone that
+        // started half a second early.
+        let mut v = vec![0.0; 22_050];
+        v.extend(voice(&TUNE[1..], 44_100));
+        let again = Take {
+            start: 1.0,
+            ..take(v, 44_100, 0.5, 1.0)
+        };
+        t.join(&again, 2.0, 4.0);
+        let r = t.score(&t.pitch(), &notes, &LINES);
+        assert!(r.iter().all(|l| l.score > 90.0), "{r:?}");
+        assert_eq!(t.voice[..96_000], old.voice[..96_000]);
+        assert_eq!(t.voice.len(), old.voice.len());
+        // No click where they meet.
+        let jump = |x: &[f32]| {
+            x.windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f32::max)
+        };
+        let (joined, whole) = (jump(&t.voice), jump(&old.voice));
+        assert!(joined < 1.05 * whole, "{joined} {whole}");
     }
 
     #[test]
