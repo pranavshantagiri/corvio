@@ -40,6 +40,22 @@ pub struct Melody<'a> {
     pub note_edge: bool,
     /// Write note names beside the lines.
     pub names: bool,
+    /// How many seconds fit in the width.
+    pub width: f64,
+    /// The song may be moved by hand.
+    pub free: bool,
+}
+
+/// What a hand did to the note board.
+pub enum Touch {
+    /// Clicked at this time.
+    Go(f64),
+    /// Dragged by this many seconds.
+    Drag(f64),
+    /// Clicked this note.
+    Hear(i32),
+    /// Turned the wheel: show this many times as much.
+    Zoom(f64),
 }
 
 /// Notes in front of a scene. The scenes are blue, orange, purple and dark.
@@ -47,17 +63,18 @@ const PALE: Color32 = Color32::from_rgb(0xD6, 0xF5, 0xEC);
 const PALE_NOW: Color32 = Color32::WHITE;
 
 /// The melody scrolling past a fixed line, with your voice drawn over it.
-pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
-    const BEFORE: f64 = 2.2;
-    const AFTER: f64 = 5.0;
+pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
+    /// Width of the piano keys at the left.
+    const PIANO: f32 = 26.0;
+    let before = m.width * 0.3;
     const WORDS: f32 = 34.0;
-    let (resp, painter) = ui.allocate_painter(size, Sense::hover());
+    let (resp, painter) = ui.allocate_painter(size, Sense::click_and_drag());
     let rect = resp.rect;
     painter.rect_filled(rect, th().corner, th().well);
     let painter = painter.with_clip_rect(rect);
     let weak = th().weak;
     let small = egui::FontId::proportional(13.0);
-    let (t0, t1) = (m.pos - BEFORE, m.pos + AFTER);
+    let (t0, t1) = (m.pos - before, m.pos - before + m.width);
     let x_of = |t: f64| rect.left() + ((t - t0) / (t1 - t0)) as f32 * rect.width();
 
     let lo = m.notes.iter().map(|n| n.midi).min().unwrap_or(57) + m.key - 3;
@@ -66,9 +83,14 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
     let step = (bottom - top) / (hi - lo) as f32;
     let y_of = |midi: f32| bottom - (midi - lo as f32) * step;
 
+    let piano = m.names && step >= 4.0;
+    let left = rect.left() + if piano { PIANO } else { 0.0 };
     if let Some((scene, dark)) = m.scene {
         scene.paint(&painter, rect, m.pos, m.part, dark);
     }
+    // Nothing shows through the piano.
+    let whole = painter;
+    let painter = whole.with_clip_rect(rect.with_min_x(left).intersect(whole.clip_rect()));
     // A line for each natural C and G is enough to read height by.
     for n in (lo..=hi).filter(|_| !th().simple) {
         if matches!(n.rem_euclid(12), 0 | 7) {
@@ -76,7 +98,7 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
             painter.hline(rect.x_range(), y, Stroke::new(1.0, faint(0.012)));
             if m.names {
                 painter.text(
-                    Pos2::new(rect.left() + 8.0, y),
+                    Pos2::new(left + 6.0, y),
                     egui::Align2::LEFT_BOTTOM,
                     note_name(n),
                     small.clone(),
@@ -153,6 +175,27 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
         }
         last = Some((t, at));
     }
+    if piano {
+        let hot = m.live.map(|p| place(m.pos, p).round() as i32);
+        let on = take::note_at(m.notes, m.pos, 0.0).map(|n| n.midi + m.key);
+        for n in lo..=hi {
+            let black = matches!(n.rem_euclid(12), 1 | 3 | 6 | 8 | 10);
+            let long = if black { PIANO * 0.62 } else { PIANO };
+            let y = y_of(n as f32);
+            let key = Rect::from_x_y_ranges(
+                rect.left()..=rect.left() + long,
+                y - step * 0.5 + 0.5..=y + step * 0.5 - 0.5,
+            );
+            let color = match n {
+                n if hot == Some(n) => th().you,
+                n if on == Some(n) => th().song,
+                _ if black => th().edge,
+                _ => th().weak,
+            };
+            whole.rect_filled(key, 1.0, color);
+        }
+    }
+
     if let Some(p) = m.live {
         let at = Pos2::new(px, y_of(place(m.pos, p)));
         painter.circle_filled(at, 8.0, th().you);
@@ -176,6 +219,40 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) {
             th().you,
         );
     }
+
+    let at = resp.hover_pos()?;
+    let note = lo + ((bottom - at.y) / step).round() as i32;
+    let time = t0 + ((at.x - rect.left()) / rect.width()) as f64 * m.width;
+    let on_piano = piano && at.x < rect.left() + PIANO && (lo..=hi).contains(&note);
+    let on_note = m.notes.iter().find(|n| {
+        let y = y_of((n.midi + m.key) as f32);
+        (n.start..n.end).contains(&time) && (at.y - y).abs() < half + 3.0
+    });
+    let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+    if wheel != 0.0 {
+        // The board takes the wheel; the page behind must not move too.
+        ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+        return Some(Touch::Zoom((-wheel as f64 * 0.002).exp()));
+    }
+    let icon = match (on_piano || on_note.is_some(), m.free, resp.dragged()) {
+        (_, true, true) => egui::CursorIcon::Grabbing,
+        (true, ..) => egui::CursorIcon::PointingHand,
+        (_, true, _) => egui::CursorIcon::Grab,
+        _ => egui::CursorIcon::Default,
+    };
+    ui.ctx().set_cursor_icon(icon);
+    if resp.dragged() && m.free {
+        let by = resp.drag_delta().x / rect.width();
+        return Some(Touch::Drag(-by as f64 * m.width));
+    }
+    if resp.clicked() {
+        return match on_note {
+            _ if on_piano => Some(Touch::Hear(note)),
+            Some(n) => Some(Touch::Hear(n.midi + m.key)),
+            None => m.free.then_some(Touch::Go(time)),
+        };
+    }
+    None
 }
 
 /// Hills under an evening sky, passed at `pos` seconds.
@@ -248,6 +325,19 @@ pub fn evening(p: &egui::Painter, rect: Rect, pos: f32) {
     p.rect_filled(base, corners, ground);
 }
 
+/// Places marked in the song: a loop from A to B, and the pads.
+pub struct Marks<'a> {
+    pub ab: [Option<f64>; 2],
+    pub pads: &'a [Option<f64>],
+}
+
+pub enum Move {
+    /// Go to this second.
+    To(f64),
+    /// Move A (0) or B (1) to this second.
+    Edge(usize, f64),
+}
+
 /// Waveform with lyric-line spans, selection and playhead.
 /// Returns a seek fraction (0..1) when clicked/dragged.
 pub fn waveform(
@@ -258,7 +348,8 @@ pub fn waveform(
     selected: Option<usize>,
     playhead_secs: f64,
     height: f32,
-) -> Option<f64> {
+    marks: &Marks,
+) -> Option<Move> {
     let width = ui.available_width();
     let (resp, painter) = ui.allocate_painter(Vec2::new(width, height), Sense::click_and_drag());
     let rect = resp.rect;
@@ -315,12 +406,58 @@ pub fn waveform(
         Stroke::new(2.0, th().song),
     );
 
-    if resp.clicked() || resp.dragged() {
-        if let Some(p) = resp.interact_pointer_pos() {
-            return Some(((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64);
-        }
+    if let [Some(a), Some(b)] = marks.ab {
+        let part = Rect::from_x_y_ranges(x_of(a)..=x_of(b), rect.y_range());
+        painter.rect_filled(part, 0.0, th().you.gamma_multiply(0.18));
     }
-    None
+    for (name, t) in ["A", "B"].iter().zip(marks.ab) {
+        let Some(x) = t.map(x_of) else { continue };
+        painter.vline(x, rect.y_range(), Stroke::new(2.0, th().you));
+        flag(&painter, Pos2::new(x, rect.bottom() - 13.0), name, th().you);
+    }
+    for (i, t) in marks.pads.iter().enumerate() {
+        let Some(x) = t.map(x_of) else { continue };
+        painter.vline(x, rect.y_range(), Stroke::new(1.0, th().song));
+        let name = (i + 1).to_string();
+        flag(&painter, Pos2::new(x, rect.top()), &name, th().song);
+    }
+
+    // An edge of the loop, once taken, stays in the hand.
+    let id = resp.id.with("edge");
+    let edge = |x: f32| (0..2).find(|&k| marks.ab[k].is_some_and(|t| (x_of(t) - x).abs() < 7.0));
+    let held: Option<usize> = ui.data(|d| d.get_temp(id)).flatten();
+    if held.is_some() || resp.hover_pos().is_some_and(|p| edge(p.x).is_some()) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    if resp.drag_started() {
+        let from = ui.input(|i| i.pointer.press_origin());
+        let took = from.and_then(|p| edge(p.x));
+        ui.data_mut(|d| d.insert_temp(id, took));
+        return None;
+    }
+    let p = resp.interact_pointer_pos()?;
+    let t = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64 * duration;
+    if resp.drag_stopped() {
+        ui.data_mut(|d| d.insert_temp(id, None::<usize>));
+    }
+    match held {
+        Some(k) if resp.dragged() || resp.drag_stopped() => Some(Move::Edge(k, t)),
+        _ if resp.clicked() || resp.dragged() => Some(Move::To(t)),
+        _ => None,
+    }
+}
+
+/// A small flag with a letter, hanging from `at`.
+fn flag(p: &egui::Painter, at: Pos2, name: &str, color: Color32) {
+    let r = Rect::from_min_size(at, Vec2::new(12.0, 13.0));
+    p.rect_filled(r, 0.0, color);
+    p.text(
+        r.center(),
+        egui::Align2::CENTER_CENTER,
+        name,
+        egui::FontId::proportional(10.0),
+        crate::theme::on(color),
+    );
 }
 
 /// Reference vs. user pitch contours (MIDI semitones), each stretched to the
@@ -416,12 +553,13 @@ pub struct Lane<'a> {
 }
 
 /// One line of the song up close: each word under its tick, with its note.
-pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) {
-    let (resp, painter) = ui.allocate_painter(size, Sense::hover());
+/// Returns the word that was clicked.
+pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<usize> {
+    let (resp, painter) = ui.allocate_painter(size, Sense::click());
     let rect = resp.rect;
     painter.rect_filled(rect, th().corner, th().well);
     if l.words.is_empty() || l.end <= l.start {
-        return;
+        return None;
     }
     let painter = painter.with_clip_rect(rect);
     // Leave room before the line for the lead-in.
@@ -531,6 +669,13 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) {
             Stroke::new(2.0, th().lit),
         );
     }
+    let x = resp.hover_pos()?.x;
+    let i = l
+        .words
+        .iter()
+        .position(|w| x >= x_of(w.start) && x < x_of(w.end))?;
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    resp.clicked().then_some(i)
 }
 
 /// Background of a list row: striped, hovered or selected.
@@ -608,7 +753,8 @@ pub fn lamp(p: &egui::Painter, at: egui::Pos2, on: bool) {
 
 /// The line being sung. Each word fills from left to right for as long as it
 /// is held.
-pub fn sung_line(ui: &mut Ui, words: &[&WordTick], pos: f64, size: f32) {
+/// Returns the word that was clicked.
+pub fn sung_line(ui: &mut Ui, words: &[&WordTick], pos: f64, size: f32) -> Option<usize> {
     let t = th();
     let font = lyric_font(size);
     let gap = size * 0.28;
@@ -634,11 +780,12 @@ pub fn sung_line(ui: &mut Ui, words: &[&WordTick], pos: f64, size: f32) {
     }
     let height = galleys.iter().map(|g| g.0.size().y).fold(size, f32::max);
     let area = Vec2::new(width, height * rows.len() as f32);
-    let (rect, r) = ui.allocate_exact_size(area, Sense::hover());
+    let (rect, r) = ui.allocate_exact_size(area, Sense::click());
     r.widget_info(|| {
         let text: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
         egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text.join(" "))
     });
+    let mut under = None;
     let p = ui.painter();
     for (k, (w, row)) in rows.iter().enumerate() {
         let mut x = rect.center().x - w * 0.5;
@@ -660,7 +807,20 @@ pub fn sung_line(ui: &mut Ui, words: &[&WordTick], pos: f64, size: f32) {
                 p.with_clip_rect(part(x - 2.0, edge).intersect(clip))
                     .galley(at, sung.clone(), t.song);
             }
+            let whole = part(x - gap * 0.5, x + plain.size().x + gap * 0.5);
+            if r.hover_pos().is_some_and(|h| whole.contains(h)) {
+                under = Some(i);
+                let line = [
+                    Pos2::new(x, y + height - 2.0),
+                    Pos2::new(x + plain.size().x, y + height - 2.0),
+                ];
+                p.line_segment(line, Stroke::new(2.0, t.weak));
+            }
             x += plain.size().x + gap;
         }
     }
+    if under.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    under.filter(|_| r.clicked())
 }

@@ -200,6 +200,12 @@ pub struct App {
     play_on_load: bool,
     /// Lyrics as they were before tap-to-sync, for undoing it.
     before_tap: Lyrics,
+    /// The song is held by hand: where, and whether to play on afterwards.
+    scrub: Option<(f64, bool)>,
+    /// A loop from A to B, in seconds.
+    ab: [Option<f64>; 2],
+    pads: [Option<f64>; 8],
+    visual: crate::visual::Visual,
 
     way: Way,
     map: SongMap,
@@ -479,6 +485,10 @@ impl App {
             only_me: false,
             checking: None,
             listed_line: None,
+            scrub: None,
+            ab: [None; 2],
+            pads: [None; 8],
+            visual: Default::default(),
             last_score: None,
             set: Settings::default(),
             saved: Settings::default(),
@@ -610,6 +620,9 @@ impl App {
     }
 
     fn position_secs(&self) -> f64 {
+        if let Some((at, _)) = self.scrub {
+            return at;
+        }
         match (&self.engine, &self.song) {
             (Some(e), Some(s)) => {
                 let mut t = e.status().position() as f64 / s.sample_rate as f64;
@@ -759,6 +772,7 @@ impl App {
             self.lyrics.title = Some(title);
             self.lyrics.artist = Some(artist);
         }
+        self.ab = [None; 2];
         self.reload_song_data();
         self.apply_loop();
         if std::mem::take(&mut self.play_on_load) {
@@ -772,10 +786,17 @@ impl App {
             self.annotations = st.annotations(id).unwrap_or_default();
             self.progress = st.line_progress(id).unwrap_or_default();
             self.lamps = st.lamps(id).unwrap_or_default();
+            let pads = st.setting(&format!("pads_{id}")).ok().flatten();
+            let mut pads = pads
+                .iter()
+                .flat_map(|p| p.split(','))
+                .map(|x| x.parse().ok());
+            self.pads = std::array::from_fn(|_| pads.next().flatten());
         } else {
             self.annotations.clear();
             self.progress.clear();
             self.lamps.clear();
+            self.pads = [None; 8];
         }
     }
 
@@ -1021,6 +1042,8 @@ impl App {
                 Some(f) if self.hearing_take => f.end(),
                 _ => self.song.as_ref().map_or(0.0, |s| s.duration),
             };
+            // A single line or word may have been played; go on past it.
+            self.apply_loop();
             if self.position_secs() > end - 0.2 {
                 self.seek_secs(self.take_clock().map_or(0.0, |c| c.0));
             }
@@ -1031,6 +1054,72 @@ impl App {
     fn seek_secs(&mut self, secs: f64) {
         let f = self.secs_to_frame(secs);
         self.send(Command::Seek(f));
+    }
+
+    /// Move the song by hand. It stands still while it is held.
+    fn scrub_by(&mut self, secs: f64) {
+        let Some(end) = self.song.as_ref().map(|s| s.duration) else {
+            return;
+        };
+        let (at, playing) = self
+            .scrub
+            .unwrap_or_else(|| (self.position_secs(), self.is_playing()));
+        if self.scrub.is_none() && playing {
+            self.send(Command::Pause);
+        }
+        self.scrub = Some(((at + secs).clamp(0.0, end), playing));
+    }
+
+    /// The hand let go: carry on from there.
+    fn end_scrub(&mut self) {
+        if let Some((at, playing)) = self.scrub.take() {
+            self.seek_secs(at);
+            if let Some(i) = self.lyrics.line_at(at) {
+                self.selected = Some(i);
+            }
+            self.apply_loop();
+            if playing {
+                self.send(Command::Play);
+            }
+        }
+    }
+
+    /// An empty pad remembers this moment; a full one goes back to it.
+    fn press_pad(&mut self, i: usize) {
+        match self.pads[i] {
+            Some(t) => {
+                self.seek_secs(t);
+                self.send(Command::Play);
+            }
+            None => self.set_pad(i, Some(self.position_secs())),
+        }
+    }
+
+    fn set_pad(&mut self, i: usize, to: Option<f64>) {
+        self.pads[i] = to;
+        let show = |p: &Option<f64>| p.map_or(String::new(), |t| format!("{t:.2}"));
+        let text: Vec<String> = self.pads.iter().map(show).collect();
+        let id = self.song.as_ref().and_then(|s| s.id);
+        if let (Some(st), Some(id)) = (&self.store, id) {
+            let _ = st.set_setting(&format!("pads_{id}"), &text.join(","));
+        }
+    }
+
+    /// Set or clear the start (0) or end (1) of the loop.
+    fn set_ab(&mut self, k: usize, to: Option<f64>) {
+        self.ab[k] = to;
+        if let [Some(a), Some(b)] = self.ab {
+            if b < a {
+                self.ab = [Some(b), Some(a)];
+            }
+            self.loop_line = false;
+        }
+        self.apply_loop();
+    }
+
+    fn hear_note(&mut self, midi: i32) {
+        let hz = 440.0 * 2f32.powf((midi - 69) as f32 / 12.0);
+        self.send(Command::Strike(hz));
     }
 
     fn select_line(&mut self, i: usize, seek: bool) {
@@ -1047,6 +1136,17 @@ impl App {
     fn apply_loop(&mut self) {
         if self.practice.is_some() {
             return;
+        }
+        if let [Some(a), Some(b)] = self.ab {
+            if b - a > 0.1 && !self.loop_line {
+                let region = Region {
+                    start: self.secs_to_frame(a),
+                    end: self.secs_to_frame(b),
+                    mode: RegionMode::Loop,
+                };
+                self.send(Command::SetRegion(Some(region)));
+                return;
+            }
         }
         let region = match (
             self.loop_line,
@@ -1317,6 +1417,15 @@ impl App {
             }
             return;
         }
+        if self.song.is_some() && self.singing.is_none() && self.practice.is_none() {
+            use egui::Key::*;
+            let pads = [Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8];
+            for (i, k) in pads.into_iter().enumerate() {
+                if ctx.input(|x| x.key_pressed(k) && x.modifiers.is_none()) {
+                    self.press_pad(i);
+                }
+            }
+        }
         // A focused button takes Enter and Space for itself.
         let held = ctx.memory(|m| m.focused().is_some());
         let own = |s: Option<keys::Shortcut>| {
@@ -1469,6 +1578,9 @@ impl eframe::App for App {
         self.poll_background();
         self.update_song_map();
         self.tick_singing();
+        if self.scrub.is_some() && !ctx.input(|i| i.pointer.any_down()) {
+            self.end_scrub();
+        }
         self.update_lane();
         self.tick_practice();
         self.handle_keys(ctx);
@@ -1537,9 +1649,11 @@ impl eframe::App for App {
             || self.scan_rx.is_some();
         let song_shown = matches!(self.tab, Tab::Practice | Tab::Words);
         let looking = ctx.input(|i| i.focused);
+        let falling =
+            self.tab == Tab::Practice && self.set.visual == "Bars" && self.visual.settling();
         let fps = if singing {
             self.set.fps_sing
-        } else if song_shown && self.is_playing() {
+        } else if song_shown && (self.is_playing() || falling) {
             if looking {
                 self.set.fps
             } else {

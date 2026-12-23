@@ -12,6 +12,7 @@ mod practice;
 mod scene;
 mod settings;
 mod theme;
+mod visual;
 mod widgets;
 
 fn main() -> eframe::Result<()> {

@@ -5,6 +5,7 @@
 use super::sing::recordings_dir;
 use super::*;
 use crate::theme::shade;
+use crate::widgets::{Move, Touch};
 use corvio_core::practice::coach::note_name;
 use corvio_core::practice::take::Point;
 
@@ -302,9 +303,16 @@ impl App {
         }
 
         let modes = 330.0;
+        let kind = self.set.visual.clone();
+        let visual = match kind.as_str() {
+            _ if rect.width() < 900.0 => 0.0,
+            "Record" => side,
+            "Off" => 24.0,
+            _ => 200.0,
+        };
         let mut words = rect.shrink2(Vec2::new(8.0, 8.0));
         words.min.x = art.right() + 12.0;
-        words.max.x -= modes;
+        words.max.x -= modes + visual + 12.0;
         let mut left = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(words)
@@ -325,6 +333,27 @@ impl App {
         }
 
         let busy = self.singing.is_some() || self.practice.is_some();
+        if visual > 0.0 {
+            let at = egui::pos2(rect.right() - modes - visual, rect.top() + 8.0);
+            let show = crate::visual::Show {
+                kind: &kind,
+                sound: &song.track.original,
+                pos: self.position_secs(),
+                playing: self.is_playing(),
+                cover: song.cover.as_ref().map(|c| c.id()),
+                free: !busy,
+            };
+            let area = egui::Rect::from_min_size(at, Vec2::new(visual, side));
+            match self.visual.paint(ui, area, &show) {
+                Some(crate::visual::Hand::Next) => {
+                    let all = crate::visual::KINDS;
+                    let i = all.iter().position(|k| *k == kind).unwrap_or(0);
+                    self.set.visual = all[(i + 1) % all.len()].into();
+                }
+                Some(crate::visual::Hand::Turn(by)) => self.scrub_by(by),
+                None => {}
+            }
+        }
         let mut right = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(Vec2::new(8.0, 0.0)))
@@ -498,7 +527,8 @@ impl App {
         }
         let board = self.board.as_ref().map(|b| (b, self.set.scene_dark as f32));
         let length = self.song.as_ref().map_or(1.0, |s| s.duration.max(1.0));
-        widgets::melody(
+        let free = self.singing.is_none() && self.practice.is_none();
+        let touch = widgets::melody(
             ui,
             &widgets::Melody {
                 notes: &self.map.notes,
@@ -510,11 +540,22 @@ impl App {
                 scene: board,
                 live,
                 names: self.set.note_names,
+                width: self.set.board_secs,
+                free,
                 pale_notes: self.set.pale_notes,
                 note_edge: self.set.note_edge,
             },
             size,
         );
+        match touch {
+            Some(Touch::Go(t)) => self.seek_secs(t),
+            Some(Touch::Drag(by)) => self.scrub_by(by),
+            Some(Touch::Hear(n)) => self.hear_note(n),
+            Some(Touch::Zoom(by)) => {
+                self.set.board_secs = (self.set.board_secs * by).clamp(2.0, 24.0);
+            }
+            None => {}
+        }
     }
 
     /// The size of the sung line: as set, or smaller to fit a low window.
@@ -561,6 +602,7 @@ impl App {
             None => 0,
         };
         let size = self.words_size(ui);
+        let mut go = None;
         ui.vertical_centered(|ui| {
             // Word times are known for every synced line: from the lyrics, or
             // worked out from the audio.
@@ -575,12 +617,18 @@ impl App {
                 let c = if synced { t.song } else { t.text };
                 ui.label(RichText::new(text).font(widgets::lyric_font(size)).color(c));
             } else {
-                widgets::sung_line(ui, &words, pos, size);
+                let hit = widgets::sung_line(ui, &words, pos, size);
+                if let Some(w) = hit.filter(|_| self.singing.is_none()) {
+                    go = Some(words[w].start);
+                }
             }
             let after = self.lyrics.lines.get(next).map_or(" ", |l| l.text.as_str());
             let small = widgets::lyric_font(size * 0.62);
             ui.label(RichText::new(after).font(small).color(t.weak));
         });
+        if let Some(at) = go {
+            self.seek_secs(at);
+        }
     }
 
     fn take_panel(&mut self, ui: &mut egui::Ui) {
@@ -747,7 +795,16 @@ impl App {
             flat,
             marks,
         };
-        widgets::lane(ui, &lane, size);
+        let hit = widgets::lane(ui, &lane, size);
+        // Hear one word, and its note.
+        let word = hit.and_then(|i| self.lane.words.get(i)).cloned();
+        if let Some(w) = word.filter(|_| self.practice.is_none()) {
+            self.send(Command::PlayRegion(Region {
+                start: self.secs_to_frame(w.start),
+                end: self.secs_to_frame(w.end),
+                mode: RegionMode::Once,
+            }));
+        }
     }
 
     fn coach_panel(&mut self, ui: &mut egui::Ui) {
@@ -904,15 +961,42 @@ impl App {
             .filter_map(|l| Some((l.start?, l.end?)))
             .collect();
         let peaks = &self.song.as_ref().unwrap().peaks;
-        if let Some(frac) = widgets::waveform(ui, peaks, duration, &spans, self.selected, pos, 40.0)
-        {
-            if !busy {
-                self.seek_secs(frac * duration);
-                if let Some(i) = self.lyrics.line_at(frac * duration) {
+        let marks = widgets::Marks {
+            ab: self.ab,
+            pads: &self.pads,
+        };
+        let moved = widgets::waveform(
+            ui,
+            peaks,
+            duration,
+            &spans,
+            self.selected,
+            pos,
+            40.0,
+            &marks,
+        );
+        match moved.filter(|_| !busy) {
+            Some(Move::To(t)) => {
+                self.seek_secs(t);
+                if let Some(i) = self.lyrics.line_at(t) {
                     self.selected = Some(i);
                     self.apply_loop();
                 }
             }
+            Some(Move::Edge(k, t)) => {
+                // The edges may not pass each other while held.
+                let t = match (k, self.ab) {
+                    (0, [_, Some(b)]) => t.min(b - 0.2),
+                    (1, [Some(a), _]) => t.max(a + 0.2),
+                    _ => t,
+                };
+                self.set_ab(k, Some(t));
+            }
+            None => {}
+        }
+        if self.way != Way::Learn && (!th().simple || self.extras) {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| self.pad_row(ui, busy));
         }
         ui.add_space(6.0);
         let wide = ui.available_width() > 1130.0;
@@ -943,6 +1027,41 @@ impl App {
         if (!wide && !th().simple) || (th().simple && self.extras) {
             ui.add_space(4.0);
             ui.horizontal(|ui| self.song_settings(ui, busy, quiet_ok, centre));
+        }
+    }
+
+    fn pad_row(&mut self, ui: &mut egui::Ui, busy: bool) {
+        if busy {
+            ui.disable();
+        }
+        ui.spacing_mut().item_spacing.x = 3.0;
+        for i in 0..self.pads.len() {
+            let mut k = Key::new((i + 1).to_string()).min_size(Vec2::new(44.0, 26.0));
+            let tip = match self.pads[i] {
+                Some(t) => {
+                    k = k.fill(th().song);
+                    let at = widgets::fmt_time(t);
+                    format!("{at}. Right-click to clear")
+                }
+                None => "Click to keep this moment".into(),
+            };
+            let r = ui.add(k).on_hover_text(tip);
+            if r.clicked() {
+                self.press_pad(i);
+            }
+            if r.secondary_clicked() {
+                self.set_pad(i, None);
+            }
+        }
+        ui.add_space(10.0);
+        for (i, name) in ["A", "B"].into_iter().enumerate() {
+            let on = self.ab[i].is_some();
+            let k = Key::new(name).on(on).min_size(Vec2::new(36.0, 26.0));
+            let tip = ["Loop from here", "Loop to here"][i];
+            if ui.add(k).on_hover_text(tip).clicked() {
+                let now = self.position_secs();
+                self.set_ab(i, (!on).then_some(now));
+            }
         }
     }
 

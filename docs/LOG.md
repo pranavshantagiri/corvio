@@ -4,6 +4,13 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Play with the song by hand
+- **What:** on the Sing screen: drag the note board to move through the song, wheel to zoom, click a note or the new piano keys to hear it, click a word to go there (in Learn, to hear that word alone). Eight pads keep moments (keys 1 to 8, right-click clears; saved per song). A and B loop any part, and their edges can be dragged on the waveform. The header shows bars, a wave, or a record that can be turned by hand; click to change.
+- **Why:** asked for: more things to interact with.
+- **Decided:** all of it is locked while recording or practising, except hearing notes. The song pauses while held and carries on when let go. Simple themes show the pads with "Singer, key, speed".
+- **Checked:** in the app with sent mouse and key events: drag, wheel, pads, A and B with an edge moved, one word in Learn, bars and record, in Black and Dusk.
+- **Not tested:** turning the record by hand, the wave picture, and the sound of any of it. Dragging makes no scratching sound; it is silent.
+
 ### Measure the loudness of low to high sounds
 - **What:** `dsp/spectrum.rs` turns the sound around one moment into bars from 50 Hz to 14 kHz.
 - **Why:** for the moving bars in the header. It reads the song in memory on the screen's side, so the audio thread does nothing extra.

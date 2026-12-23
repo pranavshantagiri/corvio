@@ -27,6 +27,10 @@ pub struct Settings {
     pub backdrop: bool,
     pub backdrop_dark: f64,
     pub note_names: bool,
+    /// Seconds of the song across the note board.
+    pub board_secs: f64,
+    /// What moves in the header; see `visual::KINDS`.
+    pub visual: String,
     // Start
     pub crovious: bool,
     pub crovious_box: bool,
@@ -86,6 +90,8 @@ impl Default for Settings {
             backdrop: true,
             backdrop_dark: 0.85,
             note_names: true,
+            board_secs: 7.2,
+            visual: crate::visual::KINDS[0].into(),
             crovious: true,
             crovious_box: true,
             start_library: false,
@@ -142,6 +148,8 @@ impl Settings {
             ("roomy", Yes(&mut self.roomy)),
             ("backdrop", Yes(&mut self.backdrop)),
             ("backdrop_dark", Num(&mut self.backdrop_dark, 0.4, 0.95)),
+            ("board_secs", Num(&mut self.board_secs, 2.0, 24.0)),
+            ("visual", Text(&mut self.visual)),
             ("note_names", Yes(&mut self.note_names)),
             ("crovious", Yes(&mut self.crovious)),
             ("crovious_box", Yes(&mut self.crovious_box)),
