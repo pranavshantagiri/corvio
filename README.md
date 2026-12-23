@@ -41,7 +41,7 @@ cargo run --release -p corvio-core --example inspect -- "demo/Corvio Demo - Line
 |---|---|
 | Music library | Add your folders; tags are read in the background and search works as you type (Ctrl+F) |
 | Karaoke | Records you over the song, with the singer's voice on or off. Your pitch is drawn on the melody as you sing, in any octave. Afterwards: a score per line, playback with music or voice alone, and saving as WAV |
-| Learn | Teaches a line in steps: say it in rhythm, sing it on one note, then sing the melody from slow to full speed. Shows each word under its tick with its note |
+| Learn | Two exercises: Timing (say or sing each word at its moment and hold it as long as the song does) and Tune (the right notes, in any octave). A pass goes on to the next line; three misses slow the line down, a pass speeds it up again |
 | Practise one line | **Start line** takes it from slow to full speed; **Loop at 50%** repeats it slowly |
 | Settings | Every colour, fonts, sizes, corners, delays, scoring, frame rates. Six themes, three of them with a scene that moves as the song plays, or your own picture. A theme is a small text file you can share. The mascot can be removed |
 | Slow down without pitch change | Streaming **WSOLA** time-stretch, written from scratch and allocation-free, running in the audio callback |
@@ -70,7 +70,7 @@ crates/corvio-core   (library, no UI)
   audio/   decode (symphonia, FFmpeg fallback in external.rs), engine (cpal + lock-free rtrb queues), input (mic)
   dsp/     wsola, karaoke, vad, yin, dtw, fingerprint
   lyrics/  lrc, lrclib, auto (source order and matching), align (timing check)
-  practice/ plan, session (state machine), score, coach (word ticks, notes, rhythm), take (sing-along)
+  practice/ plan, session (state machine), score, coach (word ticks, notes, timing), take (sing-along)
   learn/   srs (SM-2), dictionary
   library.rs folder scan and search
   store.rs SQLite

@@ -351,7 +351,16 @@ impl App {
                 num(ui, "Voice delay", &mut ms, -500.0..=500.0, 5.0, " ms");
                 s.voice_delay = ms / 1000.0;
                 num(ui, "Pass score", &mut s.pass_score, 30.0..=95.0, 1.0, "");
-                num(ui, "Tries per step", &mut s.tries, 1.0..=20.0, 1.0, "");
+                num(
+                    ui,
+                    "Misses before it slows down",
+                    &mut s.tries,
+                    1.0..=20.0,
+                    1.0,
+                    "",
+                );
+                yes(ui, "Start slow", &mut s.slow_first);
+                yes(ui, "Next line after a pass", &mut s.auto_next);
             }
             "Lyrics" => {
                 yes(ui, "Search online automatically", &mut s.auto_lyrics);

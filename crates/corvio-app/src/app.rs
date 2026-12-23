@@ -20,9 +20,9 @@ use corvio_core::lyrics::auto::{self, OnlineMatch, Query};
 use corvio_core::lyrics::lrc::{self, Lyrics};
 use corvio_core::lyrics::words::{self, Voice};
 use corvio_core::practice::coach::{self, Focus, WordTick};
-use corvio_core::practice::plan::PracticeOrder;
+use corvio_core::practice::plan::{PracticeOrder, Unit};
 use corvio_core::practice::score::AttemptScore;
-use corvio_core::practice::session::{EchoMode, PracticeConfig, Stage, UnitResult};
+use corvio_core::practice::session::{PracticeConfig, Stage, Turn, UnitResult};
 use corvio_core::practice::take::LivePitch;
 use corvio_core::store::{
     Annotation, Card, LineProgress, SongId, SongRow, Store, ANNOTATION_KINDS,
@@ -102,30 +102,6 @@ enum Tab {
     Settings,
 }
 
-#[derive(PartialEq, Clone, Copy)]
-enum LadderPreset {
-    Gentle,
-    Quick,
-    FullSpeed,
-}
-
-impl LadderPreset {
-    fn speeds(self) -> Vec<f64> {
-        match self {
-            Self::Gentle => vec![0.6, 0.8, 1.0],
-            Self::Quick => vec![0.75, 1.0],
-            Self::FullSpeed => vec![1.0],
-        }
-    }
-    fn label(self) -> &'static str {
-        match self {
-            Self::Gentle => "60%, 80%, 100%",
-            Self::Quick => "75%, 100%",
-            Self::FullSpeed => "100% only",
-        }
-    }
-}
-
 struct DueLineView {
     song: SongRow,
     line: i64,
@@ -193,9 +169,8 @@ pub struct App {
     card_back: String,
 
     practice: Option<Practice>,
-    practice_mode: EchoMode,
+    turn: Turn,
     practice_order: PracticeOrder,
-    ladder: LadderPreset,
     last_results: Vec<UnitResult>,
 
     due_lines: Vec<DueLineView>,
@@ -229,7 +204,8 @@ pub struct App {
     checking: Option<LivePitch>,
     /// Line last scrolled to in the list.
     listed_line: Option<usize>,
-    last_score: Option<AttemptScore>,
+    /// The last try in Learn and the lines it was for.
+    last_score: Option<(AttemptScore, Unit)>,
 
     set: Settings,
     /// The settings as they are in the database.
@@ -472,9 +448,8 @@ impl App {
             card_front: String::new(),
             card_back: String::new(),
             practice: None,
-            practice_mode: EchoMode::Guided,
+            turn: Turn::Over,
             practice_order: PracticeOrder::Sequential,
-            ladder: LadderPreset::Gentle,
             last_results: Vec::new(),
             due_lines: Vec::new(),
             due_cards: Vec::new(),
@@ -1035,30 +1010,18 @@ impl App {
 
     // ---- practice ----------------------------------------------------------------
 
-    fn start_practice(&mut self, lines: (usize, usize)) {
-        let cfg = PracticeConfig {
-            mode: self.practice_mode,
-            order: self.practice_order,
-            speeds: self.ladder.speeds(),
-            pass_score: self.set.pass_score as f32,
-            max_attempts: self.set.tries as u32,
-        };
-        self.start_practice_with(lines, cfg);
-    }
-
-    /// One line with the coach: say it in rhythm at half speed, sing it on one
-    /// note, then the melody at 50%, 75% and full speed.
+    /// Learn from line `i`: on through the song, or that line alone.
     fn drill_line(&mut self, i: usize) {
-        let cfg = PracticeConfig {
-            mode: EchoMode::Guided,
-            order: PracticeOrder::Sequential,
-            speeds: vec![0.5, 0.75, 1.0],
-            pass_score: self.set.pass_score as f32,
-            max_attempts: self.set.tries as u32,
+        let last = self.lyrics.lines.len().saturating_sub(1);
+        let lines = if self.practice_order != PracticeOrder::Sequential {
+            (0, last)
+        } else if self.set.auto_next {
+            (i, last)
+        } else {
+            (i, i)
         };
         self.selected = Some(i);
-        self.tab = Tab::Practice;
-        self.start_practice_with((i, i), cfg);
+        self.start_practice(lines);
     }
 
     /// Loop one line at half speed so every syllable can be heard.
@@ -1071,7 +1034,7 @@ impl App {
         self.status = "Looping line at 50%".into();
     }
 
-    fn start_practice_with(&mut self, lines: (usize, usize), cfg: PracticeConfig) {
+    fn start_practice(&mut self, lines: (usize, usize)) {
         self.stop_singing();
         self.leave_take();
         self.tab = Tab::Practice;
@@ -1095,6 +1058,15 @@ impl App {
             .iter()
             .map(|l| (l.start.unwrap_or(0.0), l.end.unwrap_or(0.0)))
             .collect();
+        let cfg = PracticeConfig {
+            focus: self.exercise(),
+            turn: self.turn,
+            order: self.practice_order,
+            slow_first: self.set.slow_first,
+            pass_score: self.set.pass_score as f32,
+            misses: self.set.tries as u32,
+            ..Default::default()
+        };
         let sr = self.song.as_ref().unwrap().sample_rate;
         let engine = self.engine.as_mut().unwrap();
         let mut p = Practice::start(cfg, spans, lines, sr, engine, mic);
@@ -1106,9 +1078,17 @@ impl App {
         self.status = "Practice started. Use headphones.".into();
     }
 
+    fn exercise(&self) -> Focus {
+        if self.set.tune {
+            Focus::Tune
+        } else {
+            Focus::Timing
+        }
+    }
+
     fn stop_practice(&mut self) {
         if let Some(mut p) = self.practice.take() {
-            self.last_score = p.last_score.clone();
+            self.last_score = p.last_score.take().zip(p.scored_unit);
             if let Some(e) = &mut self.engine {
                 p.stop(e);
             }
@@ -1136,17 +1116,18 @@ impl App {
         let finished = p.finished;
         self.record_results(results);
         if finished {
-            self.status = "Practice finished".into();
             self.stop_practice();
+            let passed = self.last_results.iter().filter(|r| r.passed).count();
+            self.status = format!("Passed {passed} of {}", self.last_results.len());
         }
     }
 
     fn record_results(&mut self, results: Vec<UnitResult>) {
         let id = self.song.as_ref().and_then(|s| s.id);
         for r in &results {
-            // Skipped before the melody was sung: that says nothing about how
-            // well the line is known, so leave its review schedule alone.
-            if !r.passed && r.best_score == 0.0 && r.attempts < self.set.tries as u32 {
+            // Never sung at full speed: that says nothing about how well the
+            // line is known, so leave its review schedule alone.
+            if r.focus == Focus::Timing || r.best_score == 0.0 {
                 continue;
             }
             if let (Some(st), Some(id)) = (&self.store, id) {

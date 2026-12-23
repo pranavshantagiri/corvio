@@ -42,6 +42,12 @@ pub struct Settings {
     // Singing
     pub run_up: f64,
     pub voice_delay: f64,
+    /// The exercise in Learn: the tune, or the timing.
+    pub tune: bool,
+    /// A pass goes on to the next line.
+    pub auto_next: bool,
+    /// Start each line at the slowest speed.
+    pub slow_first: bool,
     pub pass_score: f64,
     pub tries: f64,
     // Lyrics
@@ -86,8 +92,11 @@ impl Default for Settings {
             sound_delay: 0.0,
             run_up: 3.0,
             voice_delay: 0.0,
+            tune: false,
+            auto_next: true,
+            slow_first: false,
             pass_score: 65.0,
-            tries: 4.0,
+            tries: 3.0,
             auto_lyrics: true,
             check_timing: true,
             scan: true,
@@ -137,6 +146,9 @@ impl Settings {
             ("sound_delay", Num(&mut self.sound_delay, 0.0, 0.5)),
             ("run_up", Num(&mut self.run_up, 0.0, 10.0)),
             ("voice_delay", Num(&mut self.voice_delay, -0.5, 0.5)),
+            ("tune", Yes(&mut self.tune)),
+            ("auto_next", Yes(&mut self.auto_next)),
+            ("slow_first", Yes(&mut self.slow_first)),
             ("pass_score", Num(&mut self.pass_score, 30.0, 95.0)),
             ("tries", Num(&mut self.tries, 1.0, 20.0)),
             ("auto_lyrics_online", Yes(&mut self.auto_lyrics)),

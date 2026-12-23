@@ -14,8 +14,9 @@
 
 use crate::dsp::dtw::dtw;
 use crate::dsp::yin::{yin, YinConfig};
+use crate::practice::coach::Timing;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AttemptScore {
     /// 0..100
     pub total: f32,
@@ -29,8 +30,8 @@ pub struct AttemptScore {
     /// Your pitch per frame, octave-shifted onto the reference.
     pub user_curve: Vec<Option<f32>>,
     pub message: String,
-    /// Timing score, for the coach steps that judge rhythm.
-    pub rhythm: Option<f32>,
+    /// Word by word, for the Timing exercise.
+    pub timing: Option<Timing>,
 }
 
 fn median(v: &mut [f32]) -> f32 {
@@ -90,16 +91,10 @@ pub fn score_attempt_transposed(
     let u: Vec<f32> = user_curve.iter().flatten().copied().collect();
 
     let mut out = AttemptScore {
-        total: 0.0,
-        pitch: 0.0,
-        coverage: 0.0,
-        mean_error_semitones: 0.0,
-        octave_shift: 0,
         hop_secs: rt.hop_secs,
         ref_curve,
         user_curve: user_curve.clone(),
-        message: String::new(),
-        rhythm: None,
+        ..Default::default()
     };
 
     let (rv, uv) = (rt.voiced_secs(), ut.voiced_secs());

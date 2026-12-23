@@ -412,6 +412,19 @@ fn let_go(w: &Placed, next: f64, loud: &[f32], drop: f32) -> f64 {
     quiet.unwrap_or(limit) as f64 / RATE
 }
 
+/// When the voice lets go of a word that starts at `start`, at the latest at
+/// `limit`. For lyrics that only say when words start.
+pub fn release(start: f64, limit: f64, voice: &Voice) -> f64 {
+    // Enough of the word to know how loud it is.
+    let end = (start + 0.25).min(limit);
+    let_go(
+        &Placed { start, end },
+        limit,
+        &voice.loud,
+        Tuning::default().drop,
+    )
+}
+
 fn find_starts(lines: &[Line], voice: &Voice, tune: &Tuning) -> Vec<Vec<Placed>> {
     let found = place(lines, voice, tune);
     // Look a little before each line only if the lyrics are inexact. If the

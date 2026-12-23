@@ -69,10 +69,10 @@ Phases run one after another. A phase is finished when its check passes. Design 
 **Check:** typical error 0.10 s or less and 85% of words within 0.3 s on the benchmark, not only on the demo.
 
 ## Phase 3: Learn (design 6)
-- [ ] Separate Timing and Tune exercises; remove the one-note step
-- [ ] Timing scores word start and length
-- [ ] Auto-next after a pass, with a switch
-- [ ] Slow down after three misses, speed up after a pass
+- [x] Separate Timing and Tune exercises; remove the one-note step
+- [x] Timing scores word start and length
+- [x] Auto-next after a pass, with a switch
+- [x] Slow down after three misses, speed up after a pass
 - [ ] Two lamps per line; song progress from them
 - [ ] Karaoke as its own mode; retake one line and join it to the rest
 - [ ] Choose microphone and headphones in the app

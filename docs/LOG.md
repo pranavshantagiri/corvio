@@ -4,6 +4,17 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Learn: Timing and Tune
+- **What:** two exercises instead of the mixed steps; the one-note step is gone. Timing marks when each word starts and how long it is held, shows the singer's sound under the words and turns missed words red. A pass goes on to the next line (Auto-next). Three misses in a row slow the line to 75%, then 50%; a pass brings the speed back. Space stops practice.
+- **Why:** design 6. One exercise judges one thing, so the singer knows what to change.
+- **Decided:** a line that will not come is left after 12 tries, so the session never gets stuck. A line starts at full speed; "First speed 50%" is an option. The last word of a line now ends when the voice does, not when the next line begins, or it could not be judged for length.
+- **Went wrong:** the first score was far too kind. Made-up singers following the real word times of 79 songs (`timing_check`) showed that 61% of those singing the wrong line passed, and 84% of those half a second late. Now each sound counts for one word only, stray sounds and lateness cost marks, and long notes cannot make up for missed words.
+- **Result:** 95% of careful made-up singers pass, 81% of ordinary ones, 36% of sloppy ones, 34% on the wrong line (many lines share a rhythm, and Timing does not listen to the words), 7% half a second late, 3% at random, no hums. The score line for each kind is in the tool's output.
+- **Went wrong:** the stricter score then failed the demo's own voice on "Stays", because "st" sounds twice. Sounds just after a word's start now belong to it.
+- **Checked:** 72 core and 9 app tests. In the app with a stand-in microphone: line 1 passed and line 2 started by itself; three misses there slowed it to 75%.
+- **Known:** the demo voice gets only 75 on its own fourth line.
+- **Not tested:** real people and real microphones. The limits come from made-up singers and one synthetic voice.
+
 ### Notes that stand out from a scene
 - **What:** in front of a picture scene, notes are pale and solid, with no border. Settings > Theme can give them the song's colour or a border instead. Released as 0.1.0-alpha.3.
 - **Why:** the owner saw orange notes vanish among Tokyo night's orange windows, and found the border a matter of taste. Any scene can go with any theme, so the colour has to suit the scenes, not the theme.

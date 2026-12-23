@@ -437,22 +437,19 @@ impl App {
         if p.mic_silent {
             return (NO_MIC.into(), t.miss);
         }
-        let (step, steps) = p.session.step_progress();
         let (unit, units) = p.session.unit_progress();
         let turn = p.session.stage() == Stage::YourTurn;
         let what = match p.session.stage() {
             Stage::ListenOriginal | Stage::ListenSlow => "Listen",
             Stage::YourTurn => match p.session.focus() {
-                Focus::Rhythm => "Speak in rhythm",
-                Focus::OneNote => "Hold one note",
-                Focus::Melody => "Sing",
+                Focus::Timing => "Say or sing",
+                Focus::Tune => "Sing",
             },
             Stage::Scoring => "Scoring",
             Stage::Finished => "Done",
         };
         let mut s = format!(
-            "{what}   Step {}/{steps}   {:.0}%   Try {}",
-            step + 1,
+            "{what}   {:.0}%   Try {}",
             p.session.speed() * 100.0,
             p.session.attempts() + 1
         );
@@ -670,19 +667,38 @@ impl App {
 
     // ---- learn by line -------------------------------------------------------------
 
+    /// The last try on the lines shown, if there was one.
+    fn shown_score(&self) -> Option<(&AttemptScore, Unit)> {
+        match &self.practice {
+            Some(p) => p.last_score.as_ref().zip(p.scored_unit),
+            None => self.last_score.as_ref().map(|(s, u)| (s, *u)),
+        }
+    }
+
     fn coach_lane(&mut self, ui: &mut egui::Ui, size: Vec2) {
         let pos = self.position_secs();
-        let (playhead, cue, flat) = match &self.practice {
-            None => (self.is_playing().then_some(pos), false, false),
+        let (playhead, cue) = match &self.practice {
+            None => (self.is_playing().then_some(pos), false),
             Some(p) => {
                 let turn = p.session.stage() == Stage::YourTurn;
                 (
                     (self.is_playing() && (!turn || p.has_backing())).then_some(pos),
                     turn && p.has_backing(),
-                    turn && p.session.focus() != Focus::Melody,
                 )
             }
         };
+        let flat = match &self.practice {
+            Some(p) => p.session.focus() == Focus::Timing,
+            None => !self.set.tune,
+        };
+        // A new try starts clean.
+        let trying = self.practice.as_ref().is_some_and(|p| {
+            p.session.stage() == Stage::YourTurn && playhead >= Some(self.lane.start)
+        });
+        let marks = self
+            .shown_score()
+            .filter(|(_, u)| Some(*u) == self.lane.unit && flat && !trying)
+            .and_then(|(s, _)| s.timing.as_ref());
         let lane = widgets::Lane {
             words: &self.lane.words,
             start: self.lane.start,
@@ -691,6 +707,7 @@ impl App {
             playhead,
             cue,
             flat,
+            marks,
         };
         widgets::lane(ui, &lane, size);
     }
@@ -709,7 +726,7 @@ impl App {
                         stop = ui
                             .add(Key::new("Stop").fill(th().miss).min_size(size))
                             .clicked();
-                        skip = ui.add(Key::new("Skip step").min_size(size)).clicked();
+                        skip = ui.add(Key::new("Skip line").min_size(size)).clicked();
                         ui.add_space(8.0);
                         ui.label(RichText::new("Voice").weak());
                         widgets::meter(ui, level * 3.0, Vec2::new(200.0, 12.0));
@@ -730,11 +747,7 @@ impl App {
             section(ui, "Practice", |_| {}, |ui| self.coach_options(ui));
         }
         let pass = self.set.pass_score;
-        let Some(s) = self
-            .practice
-            .as_ref()
-            .map_or(self.last_score.as_ref(), |p| p.last_score.as_ref())
-        else {
+        let Some((s, (a, b))) = self.shown_score() else {
             return;
         };
         ui.add_space(6.0);
@@ -745,6 +758,12 @@ impl App {
             |ui| {
                 ui.horizontal(|ui| {
                     ui.label(number(s.total, pass));
+                    let line = if a == b {
+                        format!("Line {}", a + 1)
+                    } else {
+                        format!("Lines {} to {}", a + 1, b + 1)
+                    };
+                    ui.label(RichText::new(line).weak());
                     ui.label(&s.message);
                 });
                 if !s.ref_curve.is_empty() {
@@ -768,19 +787,32 @@ impl App {
             return;
         }
         let i = self.selected.unwrap_or(0);
-        let n = self.lyrics.lines.len();
         ui.horizontal_wrapped(|ui| {
             let size = Vec2::new(110.0, 32.0);
-            let start = Key::new(format!("Start line {}", i + 1)).fill(th().you);
-            if ui.add(start.min_size(size)).clicked() {
+            for (tune, name) in [(false, "Timing"), (true, "Tune")] {
+                let k = Key::new(name).on(self.set.tune == tune).min_size(size);
+                if ui.add(k).clicked() {
+                    self.set.tune = tune;
+                }
+            }
+            ui.add_space(10.0);
+            let start = if self.practice_order == PracticeOrder::Sequential {
+                format!("Start line {}", i + 1)
+            } else {
+                "Start song".into()
+            };
+            if ui
+                .add(Key::new(start).fill(th().you).min_size(size))
+                .clicked()
+            {
                 self.drill_line(i);
             }
             if ui.add(Key::new("Loop at 50%").min_size(size)).clicked() {
                 self.slow_loop_line(i);
             }
-            if ui.add(Key::new("Start song").min_size(size)).clicked() {
-                self.start_practice((0, n - 1));
-            }
+            ui.add_space(10.0);
+            ui.switch(&mut self.set.auto_next, "Auto-next")
+                .on_hover_text("A pass goes on to the next line");
         });
         ui.add_space(6.0);
         if th().simple {
@@ -793,11 +825,10 @@ impl App {
             .num_columns(2)
             .spacing([16.0, 6.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("Steps").weak());
+                ui.label(RichText::new("Your turn").weak());
                 ui.horizontal(|ui| {
-                    let m = &mut self.practice_mode;
-                    ui.pick(m, EchoMode::Guided, "Rhythm, one note, tune");
-                    ui.pick(m, EchoMode::CallAndResponse, "Hear, repeat");
+                    ui.pick(&mut self.turn, Turn::Over, "With the backing");
+                    ui.pick(&mut self.turn, Turn::After, "After the song");
                 });
                 ui.end_row();
                 ui.label(RichText::new("Order").weak());
@@ -809,15 +840,10 @@ impl App {
                     ui.pick(o, PracticeOrder::Chunks(4), "In fours");
                 });
                 ui.end_row();
-                ui.label(RichText::new("Speeds").weak());
+                ui.label(RichText::new("First speed").weak());
                 ui.horizontal(|ui| {
-                    for p in [
-                        LadderPreset::Gentle,
-                        LadderPreset::Quick,
-                        LadderPreset::FullSpeed,
-                    ] {
-                        ui.pick(&mut self.ladder, p, p.label());
-                    }
+                    ui.pick(&mut self.set.slow_first, false, "100%");
+                    ui.pick(&mut self.set.slow_first, true, "50%");
                 });
                 ui.end_row();
                 ui.label(RichText::new("Pass score").weak());

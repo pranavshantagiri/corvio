@@ -2,7 +2,7 @@
 //! coach's lane.
 
 use crate::theme::th;
-use corvio_core::practice::coach::{note_name, WordTick};
+use corvio_core::practice::coach::{note_name, Timing, WordTick};
 use corvio_core::practice::take::{self, Note, Point};
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
@@ -386,6 +386,8 @@ pub struct Lane<'a> {
     pub cue: bool,
     /// Draw notes on one level, for steps that ignore the melody.
     pub flat: bool,
+    /// How the last try went, word by word.
+    pub marks: Option<&'a Timing>,
 }
 
 /// One line of the song up close: each word under its tick, with its note.
@@ -419,12 +421,18 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) {
     };
 
     let mut free_x = f32::MIN; // keeps crowded words from overlapping
-    for w in l.words {
+    for (i, w) in l.words.iter().enumerate() {
+        let missed = l
+            .marks
+            .and_then(|m| m.words.get(i))
+            .is_some_and(|c| *c < 0.5);
         let (x, x2) = (x_of(w.start), x_of(w.end));
         let now = l.playhead.is_some_and(|p| p >= w.start && p < w.end);
         let past = l.playhead.is_some_and(|p| p >= w.end);
         let color = if now {
             th().song
+        } else if missed {
+            th().miss
         } else if past {
             weak
         } else {
@@ -460,6 +468,13 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) {
                 weak,
             );
         }
+    }
+
+    // Where the singer made sound, under the words' own bars.
+    for &(a, b) in l.marks.iter().flat_map(|m| &m.sung) {
+        let y = (top + bottom) * 0.5 + 16.0;
+        let x = x_of(a)..=(x_of(b) - 2.0).max(x_of(a) + 2.0);
+        painter.rect_filled(Rect::from_x_y_ranges(x, y - 4.0..=y + 4.0), 2.0, th().you);
     }
 
     if l.cue {

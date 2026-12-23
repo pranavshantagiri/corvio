@@ -1,5 +1,5 @@
 //! Material for the guided coach: when each word starts, which note it is
-//! sung on, and how well an attempt kept the rhythm.
+//! sung on, and how well an attempt kept time.
 //!
 //! Most synced lyrics only time whole lines. Word times are then *estimated*:
 //! the sung part of the line is shared out by syllable count (the last word
@@ -13,15 +13,14 @@ use crate::lyrics::lrc::LyricLine;
 use crate::lyrics::words::{self, Voice};
 use crate::practice::score::AttemptScore;
 
-/// What the singer is asked to do in one step.
+/// The two exercises. They are never mixed: each judges one thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
-    /// Say the words in time; pitch is ignored.
-    Rhythm,
-    /// Sing the words in time on any single comfortable note.
-    OneNote,
-    /// Sing the real melody.
-    Melody,
+    /// Say or sing each word at its moment, for as long as it lasts. Pitch is
+    /// ignored.
+    Timing,
+    /// Sing the right notes, in any octave. Small timing errors are ignored.
+    Tune,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -132,7 +131,13 @@ pub fn find_words(lyrics: &[LyricLine], voice: &Voice) -> Vec<Vec<WordTick>> {
     let each = lyrics.iter().zip(lines).zip(found);
     each.map(|((l, line), found)| {
         if line.words.is_empty() {
-            return word_ticks(l, &[]);
+            let mut own = word_ticks(l, &[]);
+            // Word times say when a word starts. The last one would seem to
+            // last until the next line.
+            if let Some(w) = own.last_mut().filter(|w| !w.estimated) {
+                w.end = words::release(w.start, w.end, voice);
+            }
+            return own;
         }
         let own = line.words.into_iter().zip(found);
         own.map(|(text, f)| WordTick {
@@ -275,128 +280,230 @@ pub fn onsets(x: &[f32], sr: u32) -> Vec<f64> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Timing {
-    /// 0..100
+    /// 0..100, from starts and lengths together.
     pub score: f32,
+    /// How well words started on time, 0..100.
+    pub starts: f32,
+    /// How well long words were held and let go, 0..100. None without any.
+    pub lengths: Option<f32>,
+    /// Long words were mostly cut short (-1), sung into the rest after them
+    /// (1), or neither (0).
+    pub held: i32,
     /// How late (+) or early (-) the attempt was overall, in seconds. This
     /// includes the delay of the sound card, typically around 0.1 s.
     pub offset: f64,
+    /// 0..1 for each word.
+    pub words: Vec<f32>,
+    /// Where the singer made sound, in song time.
+    pub sung: Vec<(f64, f64)>,
 }
+
+/// Hundredths of a second in which there is a voice. Gaps shorter than
+/// 0.08 s are part of a word: a "t" closes the mouth.
+fn sounding(x: &[f32], sr: u32) -> Vec<bool> {
+    let hop = (sr as usize / 100).max(1);
+    let db: Vec<f32> = x.chunks_exact(hop).map(rms_db).collect();
+    let peak = db.iter().copied().fold(f32::MIN, f32::max);
+    let gate = (peak - 26.0).max(-55.0);
+    let mut on: Vec<bool> = db.iter().map(|d| *d > gate).collect();
+    let mut last = None;
+    for i in 0..on.len() {
+        if on[i] {
+            if let Some(l) = last.filter(|l| i - l <= 8) {
+                on[l..i].fill(true);
+            }
+            last = Some(i);
+        }
+    }
+    on
+}
+
+/// A word this long (in real seconds) has a length worth judging. Shorter
+/// ones are over before a listener could tell.
+const LONG: f64 = 0.45;
 
 /// Compare the attempt with the ticks. `user` starts `lead` real seconds
 /// before the line does and is sung at `speed`.
 pub fn score_timing(words: &[WordTick], user: &[f32], sr: u32, lead: f64, speed: f64) -> Timing {
     let found = onsets(user, sr);
+    let mut out = Timing {
+        score: 0.0,
+        starts: 0.0,
+        lengths: None,
+        held: 0,
+        offset: 0.0,
+        words: vec![0.0; words.len()],
+        sung: Vec::new(),
+    };
     if words.is_empty() || found.is_empty() {
-        return Timing {
-            score: 0.0,
-            offset: 0.0,
-        };
+        return out;
     }
     let t0 = words[0].start;
-    // Estimated ticks can be off themselves, so judge them more gently.
-    let tol = if words.iter().any(|w| w.estimated) {
-        0.30
+    // Full marks within `near` of the tick, none beyond `far`. Estimated ticks
+    // can be off themselves, so judge them more gently.
+    let (near, far) = if words.iter().any(|w| w.estimated) {
+        (0.13, 0.30)
     } else {
-        0.20
+        (0.07, 0.17)
     };
-    let credit = |offset: f64| -> f64 {
-        words
-            .iter()
-            .map(|w| {
-                let t = lead + (w.start - t0) / speed + offset;
-                let d = found.iter().map(|o| (o - t).abs()).fold(f64::MAX, f64::min);
-                // Full marks inside half the tolerance, then a linear drop.
-                (2.0 * (1.0 - d / tol)).clamp(0.0, 1.0)
-            })
-            .sum::<f64>()
-            / words.len() as f64
+    // Real seconds into the attempt.
+    let at = |t: f64| lead + (t - t0) / speed;
+    let worth = |d: f64| ((far - d) / (far - near)).clamp(0.0, 1.0);
+    // A sound counts for one word only, or noise would do for all of them.
+    let place = |offset: f64| -> Vec<f64> {
+        let mut free = 0;
+        let mut marks = Vec::with_capacity(words.len());
+        for (i, w) in words.iter().enumerate() {
+            let t = at(w.start) + offset;
+            let next = words.get(i + 1).map(|n| at(n.start) + offset);
+            // The closest sound that is not closer to the next word.
+            let best = (free..found.len())
+                .take_while(|&k| found[k] < t + far)
+                .filter(|&k| next.is_none_or(|n| (found[k] - t).abs() <= (found[k] - n).abs()))
+                .min_by(|&a, &b| (found[a] - t).abs().total_cmp(&(found[b] - t).abs()));
+            marks.push(best.map_or(0.0, |k| {
+                free = k + 1;
+                worth((found[k] - t).abs())
+            }));
+        }
+        marks
     };
     let (mut offset, mut best) = (0.0, f64::MIN);
     for k in -30..=50 {
         let o = k as f64 / 100.0;
         // Prefer the smallest shift that explains the attempt.
-        let c = credit(o) - 0.1 * o.abs();
+        let c = place(o).iter().sum::<f64>() / words.len() as f64 - 0.3 * o.abs();
         if c > best {
             (offset, best) = (o, c);
         }
     }
-    // Words that run together have no onset of their own, so 80% is full marks.
-    let mut score = (credit(offset) / 0.8).min(1.0);
-    // Making noise all the time would hit every tick; don't reward it.
-    let expected: usize = words.iter().map(|w| syllables(&w.text)).sum();
-    let limit = expected as f64 * 1.4 + 2.0;
-    if found.len() as f64 > limit {
-        score *= limit / found.len() as f64;
+    out.offset = offset;
+    let mut marks = place(offset);
+
+    let on = sounding(user, sr);
+    let share = |a: f64, b: f64| -> f64 {
+        let i = |t: f64| ((t.max(0.0) * 100.0) as usize).min(on.len());
+        let part = &on[i(a)..i(b).max(i(a))];
+        // Past the end of the recording there was no sound.
+        part.iter().filter(|x| **x).count() as f64 / ((b - a) * 100.0).max(1.0)
+    };
+    // Words may run together, with no new sound where one starts. Up to a third
+    // of them get most of their marks for a voice that carries on; more than
+    // that is a hum.
+    let mut joined = words.len() / 3;
+    for (i, w) in words.iter().enumerate().skip(1) {
+        let t = at(w.start) + offset;
+        let quiet = !found.iter().any(|o| (o - t).abs() < far + 0.1);
+        if joined > 0 && marks[i] == 0.0 && quiet && share(t - 0.05, t + 0.1) > 0.99 {
+            marks[i] = 0.8;
+            joined -= 1;
+        }
     }
-    Timing {
-        score: score as f32 * 100.0,
-        offset,
+    // Sounds that belong to no word. "Stays" bursts twice before its vowel, and
+    // a long word may have several syllables.
+    let belongs = |o: f64, w: &WordTick| {
+        let (t, end) = (at(w.start) + offset, at(w.end) + offset);
+        let most = if syllables(&w.text) > 1 { 9.0 } else { 0.4 };
+        (o - t).abs() < far || o > t && o < end.min(t + most)
+    };
+    let stray = found
+        .iter()
+        .filter(|&&o| !words.iter().any(|w| belongs(o, w)))
+        .count();
+    let extra = (stray as f64 - words.len() as f64 / 6.0).max(0.0);
+    let starts = marks.iter().sum::<f64>() / (words.len() as f64 + 0.7 * extra);
+    // Sound cards and headphones explain a little lateness, not a lot.
+    let late = (offset - 0.25).max(-0.05 - offset).max(0.0);
+    let starts = (starts / 0.95).min(1.0) * (1.0 - 2.0 * late).max(0.0);
+    out.starts = starts as f32 * 100.0;
+
+    let (mut lengths, mut count, mut short, mut over) = (0.0, 0, 0, 0);
+    for (i, w) in words.iter().enumerate() {
+        let start = marks[i];
+        out.words[i] = start as f32;
+        let (a, b) = (at(w.start) + offset, at(w.end) + offset);
+        if b - a < LONG {
+            continue;
+        }
+        // Breathing in early is fine: 75% held is full marks.
+        let hold = ((share(a, b) - 0.35) / 0.4).clamp(0.0, 1.0);
+        // The rest after it, if there is one. A little late is fine too.
+        let next = words.get(i + 1).map_or(w.end + 0.6 * speed, |n| n.start);
+        let (ra, rb) = (b + 0.25, (at(next) + offset).min(b + 1.2));
+        let spill = if rb - ra > 0.15 { share(ra, rb) } else { 0.0 };
+        let quiet = (1.0 - (spill - 0.3) / 0.6).clamp(0.0, 1.0);
+        short += usize::from(hold < 0.5);
+        over += usize::from(quiet < 0.5);
+        lengths += hold * quiet;
+        count += 1;
+        out.words[i] = (0.6 * start + 0.4 * hold * quiet) as f32;
     }
+    let mut score = starts;
+    if count > 0 {
+        let l = lengths / count as f64;
+        out.lengths = Some(l as f32 * 100.0);
+        // One long word among many should not decide the line.
+        let weight = if count > 1 || words.len() < 4 {
+            0.4
+        } else {
+            0.2
+        };
+        // Holding notes well does not make up for missed words.
+        score = starts * (1.0 - weight * (1.0 - l));
+        out.held = if 2 * short >= count.max(2) || short == count {
+            -1
+        } else {
+            i32::from(2 * over >= count.max(2) || over == count)
+        };
+    }
+    out.score = score as f32 * 100.0;
+
+    let song = |i: usize| t0 + (i as f64 / 100.0 - lead) * speed;
+    let mut from = None;
+    for i in 0..=on.len() {
+        let now = on.get(i).copied().unwrap_or(false);
+        let new = found.iter().any(|o| (o * 100.0).round() as usize == i);
+        if let Some(f) = from.filter(|_| !now || new) {
+            out.sung.push((song(f), song(i)));
+            from = None;
+        }
+        if now && from.is_none() {
+            from = Some(i);
+        }
+    }
+    out
 }
 
-fn timing_tip(t: &Timing) -> Option<&'static str> {
-    if t.offset > 0.28 {
-        Some("Late")
-    } else if t.offset < -0.12 {
-        Some("Early")
-    } else {
-        None
-    }
-}
-
-/// Score the "say it in rhythm" and "one note" steps.
+/// Score a try at the Timing exercise.
 pub fn score_step(
-    focus: Focus,
     words: &[WordTick],
     user: &[f32],
     sr: u32,
     lead: f64,
     speed: f64,
 ) -> AttemptScore {
-    let timing = score_timing(words, user, sr, lead, speed);
-    let track = yin(user, sr, YinConfig::default());
-    let user_curve = track.semitones();
-    let mut voiced: Vec<f32> = user_curve.iter().flatten().copied().collect();
-    let mut out = AttemptScore {
-        total: timing.score,
-        pitch: 0.0,
-        coverage: 0.0,
-        mean_error_semitones: 0.0,
-        octave_shift: 0,
-        hop_secs: track.hop_secs,
-        ref_curve: Vec::new(),
-        user_curve: Vec::new(),
-        message: String::new(),
-        rhythm: Some(timing.score),
+    let t = score_timing(words, user, sr, lead, speed);
+    let message = if t.sung.is_empty() {
+        "No voice heard"
+    } else if t.offset > 0.28 {
+        "Late"
+    } else if t.offset < -0.12 {
+        "Early"
+    } else if t.starts < 65.0 {
+        "Words off their marks"
+    } else if t.held < 0 {
+        "Long words cut short"
+    } else if t.held > 0 {
+        "Held too long"
+    } else {
+        "In time"
     };
-    if onsets(user, sr).is_empty() {
-        out.message = "No voice heard".into();
-        return out;
+    AttemptScore {
+        total: t.score,
+        message: message.into(),
+        timing: Some(t),
+        ..Default::default()
     }
-    let mut steady = 100.0;
-    if focus == Focus::OneNote {
-        if voiced.len() < 25 {
-            out.total = 0.0;
-            out.message = "Spoken, not sung".into();
-            return out;
-        }
-        voiced.sort_by(f32::total_cmp);
-        let m = voiced[voiced.len() / 2];
-        let near = voiced.iter().filter(|v| (*v - m).abs() <= 1.0).count();
-        // Slides in and out of a note are normal: 80% steady is full marks.
-        steady = (near as f32 / voiced.len() as f32 / 0.8).min(1.0) * 100.0;
-        out.pitch = steady;
-        out.total = 0.5 * steady + 0.5 * timing.score;
-        out.ref_curve = vec![Some(m); user_curve.len()];
-        out.user_curve = user_curve;
-    }
-    out.message = match timing_tip(&timing) {
-        Some(tip) => tip.into(),
-        None if steady < 65.0 => "Note not steady".into(),
-        None if timing.score < 65.0 => "Words off their marks".into(),
-        None => "In time".into(),
-    };
-    out
 }
 
 #[cfg(test)]
@@ -489,6 +596,7 @@ mod tests {
         let mut t = word_ticks(&line("one two three four", 10.0, 13.0), &[]);
         for (k, w) in t.iter_mut().enumerate() {
             w.start = 10.0 + 0.6 * k as f64;
+            w.end = w.start + 0.2;
             w.estimated = false;
         }
         t
@@ -513,22 +621,39 @@ mod tests {
     }
 
     #[test]
-    fn one_note_step_wants_a_steady_note() {
-        let t = ticks();
-        let at = [1.1, 2.3, 3.5, 4.7];
-        let step = |hz: &[f32]| {
-            score_step(
-                Focus::OneNote,
-                &t,
-                &sing(&at, 0.6, hz, 7.0),
-                16000,
-                1.0,
-                0.5,
-            )
+    fn long_words_must_be_held_and_let_go() {
+        // "one" lasts 1.5 s with a second of rest after it, "two" 1 s.
+        let mut t = word_ticks(&line("one two", 10.0, 14.0), &[]);
+        (t[0].start, t[0].end) = (10.0, 11.5);
+        (t[1].start, t[1].end) = (12.5, 13.5);
+        let run = |a: f64, b: f64| {
+            let mut x = sing(&[1.0], a, &[200.0], 6.0);
+            for (x, y) in x.iter_mut().zip(sing(&[3.5], b, &[200.0], 6.0)) {
+                *x += y;
+            }
+            let s = score_step(&t, &x, 16000, 1.0, 1.0);
+            (s.total, s.message, s.timing.unwrap())
         };
-        assert!(step(&[220.0]).total > 90.0);
-        let wandering = step(&[220.0, 262.0, 330.0, 392.0]);
-        assert!(wandering.pitch < 65.0, "{}", wandering.pitch);
-        assert!(wandering.message.contains("steady"));
+        let (good, said, marks) = run(1.4, 0.95);
+        assert!(good > 90.0 && said == "In time", "{good} {said}");
+        assert_eq!(marks.sung.len(), 2);
+        assert!((marks.sung[0].0 - 10.0).abs() < 0.05 && (marks.sung[0].1 - 11.4).abs() < 0.1);
+        let (cut, said, _) = run(0.2, 0.2);
+        assert!(cut < 65.0 && said == "Long words cut short", "{cut} {said}");
+        let (long, said, _) = run(2.35, 1.6);
+        assert!(long < 65.0 && said == "Held too long", "{long} {said}");
+    }
+
+    #[test]
+    fn a_word_with_its_own_time_ends_when_the_voice_does() {
+        let l = crate::lyrics::lrc::parse("[00:01.00]<00:01.00>one <00:01.50>two\n[00:05.00]x");
+        let mut loud = vec![-1.0f32; 600];
+        loud[100..270].fill(1.0);
+        let voice = Voice {
+            loud,
+            ..Default::default()
+        };
+        let t = find_words(&l.lines, &voice);
+        assert!((t[0][1].end - 2.7).abs() < 0.1, "{:?}", t[0]);
     }
 }

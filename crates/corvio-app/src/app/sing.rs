@@ -146,10 +146,8 @@ impl App {
             self.map.set_words(quick.collect());
             // One at a time: while lines are being tapped in, they change
             // faster than the finder works.
-            let guessed = lines
-                .iter()
-                .any(|l| l.start.is_some() && l.words.is_empty());
-            if guessed && self.map.finder.is_none() {
+            let timed = lines.iter().any(|l| l.start.is_some());
+            if timed && self.map.finder.is_none() {
                 let (tx, rx) = channel();
                 let (voice, given, ctx) = (s.voice.clone(), lines.clone(), self.ctx.clone());
                 std::thread::spawn(move || {
@@ -422,10 +420,14 @@ impl App {
 
     /// What Space and the big button do.
     pub(super) fn main_action(&mut self) {
-        if self.song.is_none() || self.practice.is_some() {
+        if self.song.is_none() {
             return;
         }
         match self.way {
+            _ if self.practice.is_some() => {
+                self.stop_practice();
+                self.status = "Practice stopped".into();
+            }
             Way::Along if self.singing.is_some() => self.stop_singing(),
             Way::Along if self.hearing_take => self.toggle_play(),
             Way::Along => self.start_singing(0.0),

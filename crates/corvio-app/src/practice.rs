@@ -10,6 +10,7 @@ use corvio_core::audio::engine::{Command, Engine, Region, RegionMode, VocalMode}
 use corvio_core::audio::input::Recorder;
 use corvio_core::dsp::vad::{Vad, VadConfig, VadEvent};
 use corvio_core::practice::coach::{self, Focus, WordTick};
+use corvio_core::practice::plan::Unit;
 use corvio_core::practice::score::{score_attempt_transposed, AttemptScore};
 use corvio_core::practice::session::{Action, Event, PracticeConfig, Session, Stage, UnitResult};
 use corvio_core::practice::take::LivePitch;
@@ -41,6 +42,8 @@ pub struct Practice {
     waiting: Waiting,
     track_sr: u32,
     pub last_score: Option<AttemptScore>,
+    /// The lines it was for.
+    pub scored_unit: Option<Unit>,
     /// Attempts scored so far, so the UI can react to each new one.
     pub scored: u32,
     pub finished: bool,
@@ -76,6 +79,7 @@ impl Practice {
             waiting: Waiting::Nothing,
             track_sr,
             last_score: None,
+            scored_unit: None,
             scored: 0,
             finished: false,
             live,
@@ -227,7 +231,7 @@ impl Practice {
                     .map_or(0.0, |b| (start - b) / speed + late);
                 let words = words.to_vec();
                 std::thread::spawn(move || {
-                    let score = if focus == Focus::Melody || words.is_empty() {
+                    let score = if focus == Focus::Tune || words.is_empty() {
                         let a = ((start * guide_sr as f64) as usize).min(guide.len());
                         let b = ((end * guide_sr as f64) as usize).clamp(a, guide.len());
                         // Drop the lead-in, but keep a slightly early start.
@@ -240,7 +244,7 @@ impl Practice {
                             transpose,
                         )
                     } else {
-                        coach::score_step(focus, &words, &user, user_sr, lead, speed)
+                        coach::score_step(&words, &user, user_sr, lead, speed)
                     };
                     let _ = tx.send(score);
                 });
@@ -251,6 +255,7 @@ impl Practice {
                 Ok(score) => {
                     let total = score.total;
                     self.last_score = Some(score);
+                    self.scored_unit = self.session.current_unit();
                     self.scored += 1;
                     Some(Event::Scored(total))
                 }
