@@ -523,3 +523,21 @@ fn the_queue_plays_on_by_itself() {
         l.shows("Play") && !l.shows("Pause")
     });
 }
+
+/// `CORVIO_SONGS=folder cargo test -p corvio-app opening -- --ignored --nocapture`
+#[test]
+#[ignore = "times opening songs"]
+fn time_opening() {
+    let dir = std::env::var("CORVIO_SONGS").unwrap();
+    for p in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+        let mut took: Vec<_> = (0..3)
+            .filter_map(|_| {
+                let t = Instant::now();
+                crate::app::load_song(p.clone()).ok()?;
+                Some(t.elapsed().as_millis())
+            })
+            .collect();
+        took.sort();
+        println!("{took:?} ms {:?}", p.file_name().unwrap());
+    }
+}

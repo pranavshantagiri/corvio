@@ -12,6 +12,7 @@ use rustfft::{num_complex::Complex, FftPlanner};
 
 use crate::audio::buffer::AudioBuffer;
 use crate::lyrics::sounds::{language, sounds, Kind};
+use crate::par;
 use crate::practice::coach::syllables;
 
 /// Frames per second of everything here.
@@ -68,43 +69,50 @@ pub fn listen(buf: &AudioBuffer) -> Voice {
         })
         .collect();
 
-    let mut block = vec![Complex::default(); size];
-    let mut scratch = vec![Complex::default(); fft.get_inplace_scratch_len()];
-    let mut power = vec![0f32; size / 2];
-    let mut logs: Vec<[f32; BANDS]> = Vec::with_capacity(n);
-    for t in 0..n {
-        let from = (t as f64 * hop) as isize - size as isize / 2;
-        for (i, b) in block.iter_mut().enumerate() {
-            let k = from + i as isize;
-            *b = match usize::try_from(k).ok().filter(|k| *k < l.len()) {
-                // Left and right go through one transform.
-                Some(k) => Complex::new(l[k], r[k]) * window[i],
-                None => Complex::default(),
-            };
+    let logs: Vec<[f32; BANDS]> = par::pieces(n, 1000, |range| {
+        let mut block = vec![Complex::default(); size];
+        let mut scratch = vec![Complex::default(); fft.get_inplace_scratch_len()];
+        let mut power = vec![0f32; size / 2];
+        let mut logs = Vec::with_capacity(range.len());
+        for t in range {
+            let from = (t as f64 * hop) as isize - size as isize / 2;
+            for (i, b) in block.iter_mut().enumerate() {
+                let k = from + i as isize;
+                *b = match usize::try_from(k).ok().filter(|k| *k < l.len()) {
+                    // Left and right go through one transform.
+                    Some(k) => Complex::new(l[k], r[k]) * window[i],
+                    None => Complex::default(),
+                };
+            }
+            fft.process_with_scratch(&mut block, &mut scratch);
+            for k in 1..size / 2 {
+                let (a, b) = (block[k], block[size - k].conj());
+                let left = (a + b) * 0.5;
+                let right = (a - b) * Complex::new(0.0, -0.5);
+                let mid = ((left + right) * 0.5).norm_sqr();
+                let side = ((left - right) * 0.5).norm_sqr();
+                // Singers are in the middle. A pitch that is also at the sides
+                // is mostly a guitar or a synth, so it goes.
+                power[k] = (mid - 6.0 * side).max(mid * 0.02);
+            }
+            let mut bands = [0f32; BANDS];
+            for (v, bin) in bands.iter_mut().zip(&bank) {
+                let e: f32 = bin.iter().map(|&(k, w)| power[k] * w).sum();
+                *v = (e + 1e-7).ln();
+            }
+            logs.push(bands);
         }
-        fft.process_with_scratch(&mut block, &mut scratch);
-        for k in 1..size / 2 {
-            let (a, b) = (block[k], block[size - k].conj());
-            let left = (a + b) * 0.5;
-            let right = (a - b) * Complex::new(0.0, -0.5);
-            let mid = ((left + right) * 0.5).norm_sqr();
-            let side = ((left - right) * 0.5).norm_sqr();
-            // Singers are in the middle. A pitch that is also at the sides
-            // is mostly a guitar or a synth, so it goes.
-            power[k] = (mid - 6.0 * side).max(mid * 0.02);
-        }
-        let mut bands = [0f32; BANDS];
-        for (v, bin) in bands.iter_mut().zip(&bank) {
-            let e: f32 = bin.iter().map(|&(k, w)| power[k] * w).sum();
-            *v = (e + 1e-7).ln();
-        }
-        logs.push(bands);
-    }
+        logs
+    });
 
     let at = |t: isize| &logs[t.clamp(0, n as isize - 1) as usize];
     let mut onset = vec![0f32; n];
     let mut loud = vec![0f32; n];
     let mut frames = vec![[0f32; DIM]; n];
+    let turn = |c: usize, b: usize| {
+        (std::f32::consts::PI * c as f32 * (b as f32 + 0.5) / BANDS as f32).cos()
+    };
+    let turns: [[f32; BANDS]; CEPS] = std::array::from_fn(|c| std::array::from_fn(|b| turn(c, b)));
     for t in 0..n {
         let i = t as isize;
         for b in 0..BANDS {
@@ -115,12 +123,7 @@ pub fn listen(buf: &AudioBuffer) -> Voice {
         // 250 Hz to 4 kHz, where a voice is strongest.
         loud[t] = logs[t][3..20].iter().sum::<f32>() / 17.0;
         for c in 0..CEPS {
-            frames[t][c] = (0..BANDS)
-                .map(|b| {
-                    let x = std::f32::consts::PI * c as f32 * (b as f32 + 0.5) / BANDS as f32;
-                    logs[t][b] * x.cos()
-                })
-                .sum();
+            frames[t][c] = (0..BANDS).map(|b| logs[t][b] * turns[c][b]).sum();
         }
     }
     // Loudness counts against the seconds around it, not the whole song.

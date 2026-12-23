@@ -4,6 +4,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Songs open more than twice as fast
+
+**What:** a song is decoded, and listened to for its words, on several cores: at most half of them, 8 at the most. The work is cut into the same pieces on every computer, so the result is too.
+
+**Why:** Phase 5.1 planned to stream songs from disk. Measured first: of the time a 4-minute song took to open, decoding was 0.57 s and listening 0.66 s, each on one core. Learning a song needs all of it anyway, so streaming would only have helped the first second of plain listening.
+
+**Result:** old and new version one after the other on a busy computer, five songs of 2:40 to 4:10: 1.4 to 1.9 s before, 0.6 to 0.9 s now. With the computer idle, 0.3 to 0.46 s now.
+
+**Checked:** 27 files decoded in pieces of 97 packets and in one go: MP3 from 8 to 320 kbit/s, MP2, Ogg, FLAC, ALAC and WAV are the same to the last sample. AAC is too, once its random noise is switched off in the encoder; with it, the noise differs, as it does between any two decoders. Word timing on the 79 songs did not change.
+
+**Not solved:** the whole song is still kept in memory, 21 MB a minute, which is a lot for a recording of an hour.
+
 ### Full-screen lyrics
 
 **What:** F11, or the button in the Player, fills the screen with the lyrics; a song without any shows its name. Moving the mouse brings up the waveform and the buttons. Escape or F11 ends it.

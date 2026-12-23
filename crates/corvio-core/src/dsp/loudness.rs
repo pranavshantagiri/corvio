@@ -2,6 +2,7 @@
 //! filtered like an ear, in 0.4 s pieces, leaving out the quiet ones.
 
 use crate::audio::buffer::AudioBuffer;
+use crate::par;
 
 /// The level that songs are brought to, in LUFS. ReplayGain 2 uses the same.
 pub const TARGET: f64 = -18.0;
@@ -47,16 +48,23 @@ fn ear(rate: f64) -> [[f64; 5]; 2] {
 /// Loudness in LUFS, or nothing for silence.
 pub fn loudness(buf: &AudioBuffer) -> Option<f64> {
     let hop = buf.sample_rate as usize / 10;
-    let mut power = vec![0f64; buf.len() / hop.max(1)];
-    for c in buf.channels.iter().take(2) {
-        let mut x = c.clone();
-        for f in ear(buf.sample_rate as f64) {
-            filter(&mut x, f);
+    let ear = ear(buf.sample_rate as f64);
+    let mut power = par::pieces(buf.len() / hop.max(1), 200, |range| {
+        // The filters forget what came before within a second.
+        let from = range.start.saturating_sub(10);
+        let mut power = vec![0f64; range.len()];
+        for c in buf.channels.iter().take(2) {
+            let mut x = c[from * hop..range.end * hop].to_vec();
+            for f in ear {
+                filter(&mut x, f);
+            }
+            let kept = x.chunks_exact(hop).skip(range.start - from);
+            for (p, w) in power.iter_mut().zip(kept) {
+                *p += w.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / hop as f64;
+            }
         }
-        for (p, w) in power.iter_mut().zip(x.chunks_exact(hop)) {
-            *p += w.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / hop as f64;
-        }
-    }
+        power
+    });
     // A mono file is heard from both sides.
     if buf.num_channels() == 1 {
         power.iter_mut().for_each(|p| *p *= 2.0);

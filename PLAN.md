@@ -95,7 +95,8 @@ Phases run one after another. A phase is finished when its check passes. Design 
 
 ## Phase 5: Player (design 4, R4)
 ### 5.1 Playing
-- [ ] Stream from disk instead of loading whole songs
+- [x] Open songs quickly: decode and listen on several cores
+- [ ] Very long files (an hour takes 1.3 GB of memory): keep only a part in memory while just listening
 - [x] Queue, next, previous, shuffle, repeat; media keys
 - [x] Gapless, equal loudness, 10-band EQ, crossfade
 - [x] Cut the silence that MP3 encoders add, so that MP3 albums have no gaps either; check that saved word times still fit

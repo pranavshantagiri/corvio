@@ -14,7 +14,7 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 - One change per commit. Title says what changed for the user or the code; body says why, and how it was checked.
 
 ## Map
-- `crates/corvio-core`: no UI. `audio/` engine, decode, mic; `dsp/`; `lyrics/`; `practice/` session (state machine), coach (ticks, notes, timing), score, take (sing-along: melody, live pitch, line scores, mix); `library.rs` scan and search; `store.rs` SQLite.
+- `crates/corvio-core`: no UI. `audio/` engine, decode, mic; `dsp/`; `lyrics/`; `practice/` session (state machine), coach (ticks, notes, timing), score, take (sing-along: melody, live pitch, line scores, mix); `library.rs` scan and search; `par.rs` shares work among cores; `store.rs` SQLite.
 - `crates/corvio-app`: `app.rs` (state, library, words, review; long: grep for `fn`), `app/sing.rs` (singing logic), `app/screen.rs` (what the Sing screen draws), `app/player.rs` (Player screen), `app/library.rs` (library views, playlists), `app/panes.rs` (small windows; `snap.rs` for how they stick), `shared.rs` (one app, several windows), `app/options.rs` (settings screen), `settings.rs` (every setting: add one there and in `fields()`), `theme.rs` (colours, theme files), `controls.rs` (`Key` buttons, `section` panels), `fonts.rs`, `playing.rs` (queue, next song, media keys, on its own thread), `practice.rs` (session to devices), `widgets.rs` (lanes, waveform, lists), `mascot.rs`, `scene.rs` (what moves behind the notes, by song position), `install.rs` (Start menu).
 
 ## Commands
@@ -23,6 +23,7 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 - Word timing accuracy: `cargo run --offline -q -p corvio-core --example word_check -- "demo/Corvio Demo - Line by Line.wav"`
 - The same on 79 real songs (30 s the first time, then 10 s; needs `python tools/get_jamendo.py` once; `--fresh` after changing `words::listen`, `--each` per song, `--old` for the old guess, `try=gap:1,gap:2` to compare settings, `--search=50` to tune without English): `cargo run --offline -q -p corvio-core --example word_check -- bench/jamendo`
 - Who passes the Timing exercise (17 s, made-up singers on the real word times of the 79 songs): `cargo run --offline -q -p corvio-core --example timing_check -- bench/jamendo`
+- After changing `decode.rs`, compare with decoding in one go: `CORVIO_SONGS=folder cargo test --offline -p corvio-core pieces_join -- --ignored --nocapture`. How long songs take to open: the same with `-p corvio-app time_opening`
 - Icon: `python tools/make_icon.py`. After changing dependencies: `python tools/licences.py crates/corvio-app/assets/licences.txt` (it is built into the program). New pictures go in `docs/CREDITS.md`, and only with a licence that allows it
 - Without a window: `cargo run --offline -q -p corvio-core --example coach_check -- "demo/Corvio Demo - Line by Line.wav"`
 - Crovious's source shapes, joints and poses: `art/crovious`. `python tools/make_crovious.py` draws `perch.svg` into `crates/corvio-app/assets/crovious.png`, with maps so that `mascot.rs` can colour him by theme.

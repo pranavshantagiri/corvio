@@ -8,14 +8,15 @@ use std::path::Path;
 
 use anyhow::{anyhow, Context, Result};
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::codecs::*;
 use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::{FormatOptions, Packet};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, StandardTagKey};
 use symphonia::core::probe::Hint;
 
 use super::buffer::AudioBuffer;
+use crate::par;
 
 /// Tags read from the file, used for lyric lookup and the library.
 #[derive(Debug, Clone, Default)]
@@ -171,47 +172,22 @@ fn decode_native(path: &Path) -> Result<Decoded> {
     // field, so 88.2/96/192 kHz files report the wrong value there. The rate
     // the decoder reports for each decoded packet is authoritative.
     let mut sample_rate = track.codec_params.sample_rate.unwrap_or(0);
-    let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
-        .context("no decoder for this codec")?;
-    let (lead, tail) = (track.codec_params.delay, track.codec_params.padding);
+    let params = track.codec_params.clone();
+    let (lead, tail) = (params.delay, params.padding);
 
-    let mut channels: Vec<Vec<f32>> = Vec::new();
-    let mut sample_buf: Option<SampleBuffer<f32>> = None;
-
+    let mut packets = Vec::new();
     loop {
-        let packet = match format.next_packet() {
-            Ok(p) => p,
+        match format.next_packet() {
+            Ok(p) if p.track_id() == track_id => packets.push(p),
+            Ok(_) => {}
             Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(SymError::ResetRequired) => break,
             Err(e) => return Err(e.into()),
-        };
-        if packet.track_id() != track_id {
-            continue;
         }
-        let decoded = match decoder.decode(&packet) {
-            Ok(d) => d,
-            // A corrupt frame shouldn't kill the whole song.
-            Err(SymError::DecodeError(_)) => continue,
-            Err(e) => return Err(e.into()),
-        };
-        let spec = *decoded.spec();
-        let n_ch = spec.channels.count();
-        if channels.is_empty() {
-            sample_rate = spec.rate;
-            channels = vec![Vec::new(); n_ch];
-        }
-        let buf =
-            sample_buf.get_or_insert_with(|| SampleBuffer::new(decoded.capacity() as u64, spec));
-        if buf.capacity() < decoded.capacity() {
-            *buf = SampleBuffer::new(decoded.capacity() as u64, spec);
-        }
-        buf.copy_interleaved_ref(decoded);
-        for frame in buf.samples().chunks_exact(n_ch) {
-            for (c, &s) in frame.iter().enumerate() {
-                channels[c].push(s);
-            }
-        }
+    }
+    let (rate, channels) = decode_packets(&params, &packets, PIECE)?;
+    if rate > 0 {
+        sample_rate = rate;
     }
 
     if channels.is_empty() || channels[0].is_empty() {
@@ -223,6 +199,96 @@ fn decode_native(path: &Path) -> Result<Decoded> {
     let secs = |n: Option<u32>| n.unwrap_or(0) as f64 / sample_rate as f64;
     meta.cut = (secs(lead), secs(tail));
     Ok((sample_rate, channels, meta))
+}
+
+/// Packets decoded in one go, 13 to 40 seconds of music in most formats.
+const PIECE: usize = 1500;
+
+/// Decode packets, on several cores where the format allows it. Gives the
+/// sample rate, 0 if there was nothing.
+fn decode_packets(
+    params: &CodecParameters,
+    packets: &[Packet],
+    piece: usize,
+) -> Result<(u32, Vec<Vec<f32>>)> {
+    // How many packets back the sound of one can reach. An MP3 frame borrows
+    // room from up to 511 bytes before it, which is many small frames.
+    let back = match params.codec {
+        CODEC_TYPE_MP3 | CODEC_TYPE_MP2 | CODEC_TYPE_MP1 => 40,
+        CODEC_TYPE_AAC | CODEC_TYPE_VORBIS => 4,
+        CODEC_TYPE_FLAC | CODEC_TYPE_ALAC => 0,
+        _ => usize::MAX,
+    };
+    let piece = if back == usize::MAX {
+        packets.len()
+    } else {
+        piece
+    };
+    let piece = piece.max(1);
+    let parts = par::jobs(packets.len().div_ceil(piece), |i| {
+        let start = i * piece;
+        let first = start.saturating_sub(back);
+        let end = (start + piece).min(packets.len());
+        decode_piece(params, &packets[first..end], start - first)
+    });
+    let mut parts = parts.into_iter().collect::<Result<Vec<_>>>()?;
+    parts.retain(|p| !p.1.is_empty());
+    let Some(first) = parts.first() else {
+        return Ok((0, Vec::new()));
+    };
+    let (rate, n) = (first.0, first.1.len());
+    if parts.len() == 1 {
+        return Ok((rate, parts.remove(0).1));
+    }
+    let channels = par::jobs(n, |c| {
+        let of = || parts.iter().filter_map(|p| p.1.get(c));
+        let mut all = Vec::with_capacity(of().map(Vec::len).sum());
+        of().for_each(|x| all.extend_from_slice(x));
+        all
+    });
+    Ok((rate, channels))
+}
+
+/// Decode these packets in turn; the first `skip` only lead up to the rest.
+fn decode_piece(
+    params: &CodecParameters,
+    packets: &[Packet],
+    skip: usize,
+) -> Result<(u32, Vec<Vec<f32>>)> {
+    let mut decoder = symphonia::default::get_codecs()
+        .make(params, &DecoderOptions::default())
+        .context("no decoder for this codec")?;
+    let mut rate = 0;
+    let mut channels: Vec<Vec<f32>> = Vec::new();
+    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+    for (i, packet) in packets.iter().enumerate() {
+        let decoded = match decoder.decode(packet) {
+            Ok(d) => d,
+            // A corrupt frame shouldn't kill the whole song.
+            Err(SymError::DecodeError(_)) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        if i < skip || decoded.frames() == 0 {
+            continue;
+        }
+        let spec = *decoded.spec();
+        if channels.is_empty() {
+            rate = spec.rate;
+            channels = vec![Vec::new(); spec.channels.count()];
+        }
+        let room = decoded.capacity() * spec.channels.count();
+        if sample_buf.as_ref().is_none_or(|b| b.capacity() < room) {
+            sample_buf = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
+        }
+        let (Some(buf), frames) = (&mut sample_buf, decoded.frames()) else {
+            continue;
+        };
+        buf.copy_planar_ref(decoded);
+        for (c, x) in channels.iter_mut().zip(buf.samples().chunks_exact(frames)) {
+            c.extend_from_slice(x);
+        }
+    }
+    Ok((rate, channels))
 }
 
 fn finish(
@@ -262,22 +328,21 @@ fn halve(x: &[f32]) -> Vec<f32> {
             sinc * w
         })
         .collect();
-    (0..x.len() / 2)
-        .map(|o| {
-            let c = (2 * o) as isize;
-            h.iter()
-                .enumerate()
-                .map(|(k, hk)| {
-                    let i = c + k as isize - mid;
-                    if i >= 0 && (i as usize) < x.len() {
-                        hk * x[i as usize]
-                    } else {
-                        0.0
-                    }
-                })
-                .sum()
-        })
-        .collect()
+    let one = |o: usize| {
+        let c = (2 * o) as isize;
+        h.iter()
+            .enumerate()
+            .map(|(k, hk)| {
+                let i = c + k as isize - mid;
+                if i >= 0 && (i as usize) < x.len() {
+                    hk * x[i as usize]
+                } else {
+                    0.0
+                }
+            })
+            .sum()
+    };
+    par::pieces(x.len() / 2, 1 << 18, |r| r.map(one).collect())
 }
 
 #[cfg(test)]
@@ -308,6 +373,39 @@ mod tests {
             }
         }
         std::fs::write(path, b).unwrap();
+    }
+
+    /// `CORVIO_SONGS=folder cargo test pieces_join -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs a folder of songs"]
+    fn pieces_join_exactly() {
+        let dir = std::env::var("CORVIO_SONGS").unwrap();
+        for p in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+            let Ok(file) = File::open(&p) else { continue };
+            let mss = MediaSourceStream::new(Box::new(file), Default::default());
+            let probe = symphonia::default::get_probe();
+            let got = probe.format(&Hint::new(), mss, &cut_silence(), &Default::default());
+            let Ok(mut f) = got.map(|g| g.format) else {
+                continue;
+            };
+            let params = f.default_track().unwrap().codec_params.clone();
+            let mut packets = Vec::new();
+            while let Ok(p) = f.next_packet() {
+                packets.push(p);
+            }
+            let whole = decode_packets(&params, &packets, usize::MAX).unwrap();
+            let parts = decode_packets(&params, &packets, 97).unwrap();
+            let name = p.file_name().unwrap();
+            assert_eq!(whole.0, parts.0);
+            let mut off = 0f32;
+            for (a, b) in whole.1.iter().zip(&parts.1) {
+                assert_eq!(a.len(), b.len(), "{name:?}");
+                off = a.iter().zip(b).fold(off, |m, (a, b)| m.max((a - b).abs()));
+            }
+            println!("{name:?}: {} packets, off by {off}", packets.len());
+            // AAC fills bands with noise that is random by design.
+            assert!(off < 1e-6 || params.codec == CODEC_TYPE_AAC, "{name:?}");
+        }
     }
 
     #[test]

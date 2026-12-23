@@ -22,6 +22,7 @@
 
 use crate::audio::buffer::AudioBuffer;
 use crate::dsp::karaoke::Biquad;
+use crate::par;
 
 use super::lrc::Lyrics;
 
@@ -54,35 +55,41 @@ pub fn vocal_envelope(buf: &AudioBuffer) -> Vec<f32> {
             Biquad::lowpass(sr, 3500.0, q),
         ]
     };
-    let (mut fm, mut fs) = (band(), band());
     let run = |f: &mut [Biquad; 4], x: f32| f.iter_mut().fold(x, |v, b| b.process(v));
 
     let n = buf.len() / hop;
-    let mut out = Vec::with_capacity(n);
     let (l, r) = (
         &buf.channels[0],
         buf.channels.get(1).unwrap_or(&buf.channels[0]),
     );
-    for f in 0..n {
-        let (mut em, mut es) = (1e-10f64, 1e-10f64);
-        for i in f * hop..(f + 1) * hop {
-            let m = run(&mut fm, 0.5 * (l[i] + r[i]));
-            em += (m * m) as f64;
-            if stereo {
-                let s = run(&mut fs, 0.5 * (l[i] - r[i]));
-                es += (s * s) as f64;
+    let out = par::pieces(n, 2000, |range| {
+        let mut out = Vec::with_capacity(range.len());
+        let (mut fm, mut fs) = (band(), band());
+        // The filters forget what came before within half a second.
+        for f in range.start.saturating_sub(50)..range.end {
+            let (mut em, mut es) = (1e-10f64, 1e-10f64);
+            for i in f * hop..(f + 1) * hop {
+                let m = run(&mut fm, 0.5 * (l[i] + r[i]));
+                em += (m * m) as f64;
+                if stereo {
+                    let s = run(&mut fs, 0.5 * (l[i] - r[i]));
+                    es += (s * s) as f64;
+                }
+            }
+            let db = 10.0 * em.log10() as f32;
+            // Centre weighting: +0 dB when all of the band is centred, down to
+            // -12 dB when mid and side are equal (no clear centre source).
+            let centre = if stereo {
+                (10.0 * (em / (em + es)).log10() as f32 * 4.0).max(-12.0)
+            } else {
+                0.0
+            };
+            if f >= range.start {
+                out.push(db + centre);
             }
         }
-        let db = 10.0 * em.log10() as f32;
-        // Centre weighting: +0 dB when all of the band is centred, down to
-        // -12 dB when mid and side are equal (no clear centre source).
-        let centre = if stereo {
-            (10.0 * (em / (em + es)).log10() as f32 * 4.0).max(-12.0)
-        } else {
-            0.0
-        };
-        out.push(db + centre);
-    }
+        out
+    });
     // Remove the slow trend (3 s moving average) so quiet verses and loud
     // choruses count equally, then normalise.
     let detrended = subtract_moving_average(&out, (3.0 * RATE) as usize);
