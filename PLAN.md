@@ -38,7 +38,7 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Scenes that move behind the notes with the song
 - [x] Feedback forms on GitHub, opened from the app
 - [x] Add to the Start menu from inside the app
-- [ ] Choose shortcut keys
+- [x] Choose shortcut keys
 
 **Check:** screenshots of every screen beside the first version; every label centred to within 1 px.
 

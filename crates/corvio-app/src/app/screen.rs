@@ -325,7 +325,6 @@ impl App {
         }
 
         let busy = self.singing.is_some() || self.practice.is_some();
-        let before = self.way;
         let mut right = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(Vec2::new(8.0, 0.0)))
@@ -344,10 +343,15 @@ impl App {
                 k = k.fill(color);
             }
             if right.add_enabled(on || !busy, k).clicked() {
-                self.way = way;
+                self.go_way(way);
             }
         }
-        if self.way != before {
+    }
+
+    pub(super) fn go_way(&mut self, way: Way) {
+        self.tab = Tab::Practice;
+        if self.way != way {
+            self.way = way;
             self.leave_take();
             self.set_checking(false);
             self.send(Command::Pause);

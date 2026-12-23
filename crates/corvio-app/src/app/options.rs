@@ -1,28 +1,18 @@
 //! The Settings screen: pages on the left, one setting per row on the right.
 
 use super::*;
+use crate::keys::ACTS;
 use crate::scene::{self, Scene};
 use crate::theme::{self, Theme};
 use crate::{fonts, settings::Settings};
 
 /// Where the page on sending feedback is in `PAGES`.
-pub(super) const FEEDBACK_PAGE: usize = 9;
+pub(super) const FEEDBACK_PAGE: usize = 10;
 const SOURCE: &str = "https://github.com/pranavshantagiri/corvio";
 
-const PAGES: [&str; 10] = [
-    "Theme", "Text", "Start", "Sound", "Playback", "Singing", "Lyrics", "Library", "System",
-    "Feedback",
-];
-
-const KEYS: [(&str, &str); 8] = [
-    ("Space", "Play, pause, record"),
-    ("Left, Right", "Move back, forward"),
-    ("Up, Down", "Previous, next line"),
-    ("Enter", "Play line"),
-    ("L", "Loop line"),
-    ("P", "Learn line"),
-    ("Ctrl F", "Search library"),
-    ("Ctrl ,", "Settings"),
+const PAGES: [&str; 11] = [
+    "Theme", "Text", "Start", "Sound", "Playback", "Singing", "Lyrics", "Library", "Keys",
+    "System", "Feedback",
 ];
 
 fn grid(id: &str) -> egui::Grid {
@@ -292,6 +282,7 @@ impl App {
                         "Theme" => self.theme_page(ui),
                         "Sound" => self.sound_page(ui),
                         "Library" => self.library_page(ui),
+                        "Keys" => self.keys_page(ui),
                         "System" => self.system_page(ui),
                         "Feedback" => feedback_page(ui),
                         name => {
@@ -460,6 +451,37 @@ impl App {
         let free = self.singing.is_none() && self.practice.is_none();
         if listen != level.is_some() && free {
             self.set_checking(listen);
+        }
+    }
+
+    fn keys_page(&mut self, ui: &mut egui::Ui) {
+        let mut reset = false;
+        section(
+            ui,
+            "Keys",
+            |ui| reset = ui.key("Reset").clicked(),
+            |ui| {
+                grid("keys").show(ui, |ui| {
+                    for (act, _, name, _) in ACTS {
+                        row(ui, name, |ui| {
+                            let waiting = self.new_key == Some(act);
+                            let text = match self.keys.1.get(act) {
+                                _ if waiting => "Press a key".into(),
+                                Some(k) => k.label(),
+                                None => "None".into(),
+                            };
+                            let k = Key::new(text).on(waiting);
+                            let r = ui.add(k.min_size(Vec2::new(110.0, 0.0)));
+                            if r.on_hover_text("Click, then press the new key").clicked() {
+                                self.new_key = (!waiting).then_some(act);
+                            }
+                        });
+                    }
+                });
+            },
+        );
+        if reset {
+            self.set.keys.clear();
         }
     }
 
@@ -719,21 +741,6 @@ impl App {
                         1.0,
                         "",
                     );
-                });
-            },
-        );
-        ui.add_space(6.0);
-        section(
-            ui,
-            "Keys",
-            |_| {},
-            |ui| {
-                grid("keys").show(ui, |ui| {
-                    for (k, what) in KEYS {
-                        row(ui, what, |ui| {
-                            ui.label(k);
-                        });
-                    }
                 });
             },
         );

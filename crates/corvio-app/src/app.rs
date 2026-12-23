@@ -30,6 +30,7 @@ use corvio_core::store::{
 };
 
 use crate::controls::{section, well, Controls, Icon, Key};
+use crate::keys::{self, Act, Keys};
 use crate::practice::Practice;
 use crate::settings::Settings;
 use crate::theme::{self, th, Theme};
@@ -218,6 +219,10 @@ pub struct App {
     /// The settings as they are in the database.
     saved: Settings,
     settings_page: usize,
+    /// The shortcut keys, and the setting they were read from.
+    keys: (String, Keys),
+    /// Waiting for a new key for this.
+    new_key: Option<Act>,
     /// What is connected, as last looked up.
     devices: Names,
     devices_rx: Option<Receiver<Names>>,
@@ -478,6 +483,8 @@ impl App {
             set: Settings::default(),
             saved: Settings::default(),
             settings_page: 0,
+            keys: Default::default(),
+            new_key: None,
             devices: Names::default(),
             devices_rx: None,
             devices_set: Default::default(),
@@ -1256,30 +1263,37 @@ impl App {
     // ---- input -------------------------------------------------------------------
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
-            self.tab = Tab::Library;
-            self.practised_only = false;
-            self.focus_search = true;
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
-            self.stop_singing();
-            self.tab = Tab::Settings;
+        // Choosing a new key for something: the next press is the answer.
+        if let Some(act) = self.new_key {
+            if let Some(got) = keys::listen(ctx) {
+                self.new_key = None;
+                if let Some(k) = got {
+                    let mut all = Keys::parse(&self.set.keys);
+                    all.set(act, k);
+                    self.set.keys = all.text();
+                }
+            }
+            return;
         }
         if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
             self.tab = Tab::Practice;
             self.open_song(p);
         }
-        if ctx.wants_keyboard_input() {
+        if self.keys.0 != self.set.keys {
+            self.keys = (self.set.keys.clone(), Keys::parse(&self.set.keys));
+        }
+        let typing = ctx.wants_keyboard_input();
+        let acts = self.keys.1.pressed(ctx, typing);
+        if typing {
+            for act in acts {
+                self.go_by_key(act);
+            }
             return;
         }
-        let (space, back, left, right, up, down) = ctx.input(|i| {
+        let (space, back) = ctx.input(|i| {
             (
                 i.key_pressed(egui::Key::Space),
                 i.key_pressed(egui::Key::Backspace),
-                i.key_pressed(egui::Key::ArrowLeft),
-                i.key_pressed(egui::Key::ArrowRight),
-                i.key_pressed(egui::Key::ArrowUp),
-                i.key_pressed(egui::Key::ArrowDown),
             )
         });
         if let Some(next) = self.tap_sync {
@@ -1303,44 +1317,99 @@ impl App {
             }
             return;
         }
-        if space {
-            if self.tab == Tab::Practice {
-                self.main_action();
-            } else {
-                self.toggle_play();
+        // A focused button takes Enter and Space for itself.
+        let held = ctx.memory(|m| m.focused().is_some());
+        let own = |s: Option<keys::Shortcut>| {
+            s.is_some_and(|s| matches!(s.key, egui::Key::Enter | egui::Key::Space))
+        };
+        for act in acts {
+            if !(held && own(self.keys.1.get(act)) && act != Act::Play) {
+                self.go_by_key(act);
             }
         }
-        if self.singing.is_some() {
+    }
+
+    /// Do what a shortcut key stands for.
+    fn go_by_key(&mut self, act: Act) {
+        match act {
+            Act::Find => {
+                self.tab = Tab::Library;
+                self.practised_only = false;
+                self.focus_search = true;
+                return;
+            }
+            Act::Settings => {
+                self.stop_singing();
+                self.tab = Tab::Settings;
+                return;
+            }
+            Act::Play if self.tab == Tab::Practice => return self.main_action(),
+            Act::Play => return self.toggle_play(),
+            Act::Louder | Act::Quieter => {
+                let by = if act == Act::Louder { 0.05 } else { -0.05 };
+                self.set.volume = (self.set.volume + by).clamp(0.0, 1.5);
+                self.send(Command::SetVolume(self.set.volume as f32));
+                return;
+            }
+            _ => {}
+        }
+        // The rest would spoil a recording or an exercise.
+        if self.singing.is_some() || self.practice.is_some() || self.song.is_none() {
             return;
         }
-        if left || right {
-            let t = self.position_secs() + if left { -self.set.step } else { self.set.step };
-            self.seek_secs(t);
-        }
-        if (up || down) && !self.lyrics.lines.is_empty() {
-            let n = self.lyrics.lines.len();
-            let i = match (self.selected, up) {
-                (Some(i), true) => i.saturating_sub(1),
-                (Some(i), false) => (i + 1).min(n - 1),
-                (None, _) => 0,
-            };
-            self.select_line(i, true);
-        }
-        // A focused button takes Enter for itself.
-        let free = self.practice.is_none() && ctx.memory(|m| m.focused().is_none());
-        let hit = |k| ctx.input(|i| i.key_pressed(k) && i.modifiers.is_none());
-        if let Some(i) = self.selected.filter(|_| free && self.song.is_some()) {
-            if hit(egui::Key::Enter) {
-                self.play_line(i);
+        let lines = self.lyrics.lines.len();
+        match act {
+            Act::Back => self.seek_secs(self.position_secs() - self.set.step),
+            Act::Forward => self.seek_secs(self.position_secs() + self.set.step),
+            Act::LineUp | Act::LineDown if lines > 0 => {
+                let i = match self.selected {
+                    Some(i) if act == Act::LineUp => i.saturating_sub(1),
+                    Some(i) => (i + 1).min(lines - 1),
+                    None => 0,
+                };
+                self.select_line(i, true);
             }
-            if hit(egui::Key::L) {
+            Act::PlayLine => {
+                if let Some(i) = self.selected {
+                    self.play_line(i);
+                }
+            }
+            Act::Loop => {
                 self.loop_line ^= true;
                 self.apply_loop();
             }
-            if hit(egui::Key::P) {
-                self.drill_line(i);
+            Act::Learn => self.drill_line(self.selected.unwrap_or(0)),
+            Act::ToListen => self.go_way(Way::Listen),
+            Act::ToKaraoke => self.go_way(Way::Along),
+            Act::ToLearn => self.go_way(Way::Learn),
+            // The recording has its own speed, key and voice.
+            _ if self.hearing_take => {}
+            Act::Slower => self.change_speed(self.speed - 0.05),
+            Act::Faster => self.change_speed(self.speed + 0.05),
+            Act::KeyDown => self.change_key(self.pitch - 1),
+            Act::KeyUp => self.change_key(self.pitch + 1),
+            Act::Singer => {
+                let quiet_ok = self.song.as_ref().is_some_and(|s| s.karaoke_ok);
+                if quiet_ok {
+                    self.vocal = match self.vocal {
+                        VocalMode::Original => VocalMode::Karaoke,
+                        VocalMode::Karaoke => VocalMode::Original,
+                    };
+                    self.send(Command::SetVocal(self.vocal));
+                }
             }
+            _ => {}
         }
+    }
+
+    fn change_speed(&mut self, to: f64) {
+        self.speed = (to.clamp(0.5, 1.25) * 20.0).round() / 20.0;
+        self.send(Command::SetSpeed(self.speed));
+    }
+
+    fn change_key(&mut self, to: i32) {
+        self.pitch = to.clamp(-6, 6);
+        self.send(Command::SetPitch(self.pitch as f64));
     }
 
     fn start_tap_sync(&mut self) {

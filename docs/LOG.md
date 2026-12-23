@@ -4,6 +4,12 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Choose shortcut keys
+- **What:** Settings > Keys lists 20 actions. Click one, press the new key. A key does one thing only, so its old action is left without. New: speed, key, volume, singer, and F1 to F3 for Listen, Karaoke and Learn.
+- **Why:** planned in phase 1, and issue #15.
+- **Decided:** plain letters do nothing while typing in a text box. Holding a key repeats steps (seek, speed, volume), never starting and stopping.
+- **Checked:** a test, and real key presses sent to the app: speed fell to 90%, Space played, F2 opened Karaoke, and "Loop line" was moved from L to K.
+
 ### The clock no longer pushes the controls
 - **What:** every digit of the running time has the same width, with room for the song's longest time. It also cuts tenths instead of rounding, which used to show "0:60.0" for a moment.
 - **Why:** the owner saw Singer, Key and Speed wobble as the time ran, because a 1 is narrower than an 8.

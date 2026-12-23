@@ -36,6 +36,8 @@ pub struct Settings {
     // Sound: names of devices, empty for what Windows uses
     pub output: String,
     pub mic: String,
+    /// Shortcut keys that differ from the usual ones; see `keys.rs`.
+    pub keys: String,
     // Playback
     pub volume: f64,
     pub step: f64,
@@ -91,6 +93,7 @@ impl Default for Settings {
             last_song: String::new(),
             output: String::new(),
             mic: String::new(),
+            keys: String::new(),
             volume: 1.0,
             step: 5.0,
             follow: true,
@@ -147,6 +150,7 @@ impl Settings {
             ("last_song", Text(&mut self.last_song)),
             ("output_device", Text(&mut self.output)),
             ("mic_device", Text(&mut self.mic)),
+            ("keys", Text(&mut self.keys)),
             ("volume", Num(&mut self.volume, 0.0, 1.5)),
             ("step", Num(&mut self.step, 1.0, 30.0)),
             ("follow", Yes(&mut self.follow)),

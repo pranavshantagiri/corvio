@@ -6,6 +6,7 @@ mod controls;
 mod fonts;
 #[cfg(windows)]
 mod install;
+mod keys;
 mod mascot;
 mod practice;
 mod scene;
