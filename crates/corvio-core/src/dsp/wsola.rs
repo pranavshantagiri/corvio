@@ -115,6 +115,14 @@ impl Wsola {
         self.nominal = frame;
     }
 
+    /// Begin at the first sample at full level, not fading in from silence.
+    pub fn start(&mut self, src: &AudioBuffer) {
+        self.reset(-(self.hop as f64));
+        self.hop(src);
+        self.ready_pos = self.hop;
+        self.nominal = 0.0;
+    }
+
     pub fn set_speed(&mut self, speed: f64) {
         self.speed = speed.clamp(0.25, 2.0);
     }

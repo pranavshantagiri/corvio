@@ -339,10 +339,11 @@ fn load_song(path: PathBuf) -> Result<LoadResult> {
     })?;
     let centre = karaoke::centre_ratio(&buf);
     let peaks = buf.peaks(4000);
+    let gain = corvio_core::dsp::loudness::gain(&buf);
     let format = describe(&path, &buf);
     let track = Arc::new(Track {
-        original: buf,
-        karaoke: karaoke_buf,
+        gain,
+        ..Track::new(buf, karaoke_buf)
     });
     Ok(LoadResult {
         path,

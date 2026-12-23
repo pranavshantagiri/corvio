@@ -105,6 +105,18 @@ pub struct Track {
     pub original: AudioBuffer,
     /// Vocals reduced via centre-channel cancellation (see `dsp::karaoke`).
     pub karaoke: AudioBuffer,
+    /// Multiply by this to hear it as loud as other songs.
+    pub gain: f32,
+}
+
+impl Track {
+    pub fn new(original: AudioBuffer, karaoke: AudioBuffer) -> Self {
+        Self {
+            original,
+            karaoke,
+            gain: 1.0,
+        }
+    }
 }
 
 pub type SharedTrack = Arc<Track>;

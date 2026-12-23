@@ -1,6 +1,8 @@
 pub mod dtw;
+pub mod eq;
 pub mod fingerprint;
 pub mod karaoke;
+pub mod loudness;
 pub mod spectrum;
 pub mod vad;
 pub mod wsola;

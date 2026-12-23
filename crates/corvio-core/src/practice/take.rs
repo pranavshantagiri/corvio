@@ -333,10 +333,7 @@ impl Take {
                     .collect()
             })
             .collect();
-        Track {
-            original: AudioBuffer::new(sr, both),
-            karaoke: AudioBuffer::mono(sr, voice),
-        }
+        Track::new(AudioBuffer::new(sr, both), AudioBuffer::mono(sr, voice))
     }
 }
 

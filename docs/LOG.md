@@ -4,6 +4,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### The engine can go from one song to the next
+
+**What:** the engine takes the next song early and goes on with it at the exact sample where the last one ends, or fades one into the other. It can also play every song equally loud (measured as broadcasters do, brought to -18 LUFS) and has a 10-band equaliser. A play queue with shuffle and repeat, without any screen yet.
+
+**Why:** Phase 5, gapless playing.
+
+**Result:** the test compares 10,000 samples around the change with what they should be. It first found a gap of about 8 ms, because the part that changes speed faded every song in from silence; it now hears the start of the song beforehand. The loudness matches the standard's own test tone within 0.15 dB at three sample rates.
+
+**Not covered:** not heard by ear. MP3 files still carry a little silence at both ends that the program making them added, so those have a short gap. Songs with different sample rates do not fade into each other. Nothing in the app uses this yet.
+
 ### The app can be tested without a window
 
 **What:** `look.rs` runs the whole app in memory: it clicks, drags, types, takes pictures and times each frame. A new test opens every screen. Test runs get an empty library of their own.

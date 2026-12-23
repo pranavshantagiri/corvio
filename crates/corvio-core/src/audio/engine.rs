@@ -20,7 +20,8 @@ use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 
-use super::buffer::SharedTrack;
+use super::buffer::{AudioBuffer, SharedTrack, Track};
+use crate::dsp::eq::Equaliser;
 use crate::dsp::wsola::Wsola;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,29 @@ pub enum VocalMode {
     Original,
     /// Centre-cancelled (vocals reduced) — sing over it.
     Karaoke,
+}
+
+impl VocalMode {
+    fn of(self, t: &Track) -> &AudioBuffer {
+        match self {
+            VocalMode::Original => &t.original,
+            VocalMode::Karaoke => &t.karaoke,
+        }
+    }
+}
+
+/// Whether songs are brought to one loudness.
+#[derive(Clone, Copy)]
+struct Level(bool);
+
+impl Level {
+    fn of(self, t: &Track) -> f32 {
+        if self.0 {
+            t.gain
+        } else {
+            1.0
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +77,15 @@ pub enum Command {
     /// Built by [`Engine::load`], which prepares the stretcher off the
     /// audio thread.
     Load(SharedTrack, Box<Wsola>),
+    /// What to go on with when this song ends, without a gap. See
+    /// [`Engine::follow`].
+    Follow(Option<(SharedTrack, Box<Wsola>)>),
+    /// Seconds over which one song fades into the next. 0: no fade.
+    Crossfade(f32),
+    /// Play every song equally loud.
+    Level(bool),
+    /// Decibels for each band of [`crate::dsp::eq::BANDS`].
+    Equalise([f32; 10]),
     Play,
     Pause,
     Seek(usize),
@@ -107,6 +140,8 @@ pub struct EngineStatus {
     playing: AtomicBool,
     loaded: AtomicBool,
     segments_finished: AtomicU64,
+    /// How often one song has gone over into the next by itself.
+    followed: AtomicU64,
     /// Output peak of the last callback, as f32 bits.
     peak: AtomicU32,
 }
@@ -121,6 +156,7 @@ impl Default for EngineStatus {
             playing: AtomicBool::new(false),
             loaded: AtomicBool::new(false),
             segments_finished: AtomicU64::new(0),
+            followed: AtomicU64::new(0),
             peak: AtomicU32::new(0),
         }
     }
@@ -180,6 +216,10 @@ impl EngineStatus {
     pub fn segments_finished(&self) -> u64 {
         self.segments_finished.load(Ordering::Acquire)
     }
+    /// Counts the songs that began by themselves after another.
+    pub fn followed(&self) -> u64 {
+        self.followed.load(Ordering::Acquire)
+    }
     pub fn peak(&self) -> f32 {
         f32::from_bits(self.peak.load(Ordering::Relaxed))
     }
@@ -190,6 +230,13 @@ pub struct Renderer {
     track: Option<SharedTrack>,
     wsola: Option<Box<Wsola>>,
     vocal: VocalMode,
+    /// The song to go on with, and the one fading out.
+    next: Option<(SharedTrack, Box<Wsola>)>,
+    tail: Option<(SharedTrack, Box<Wsola>)>,
+    tail_gain: f32,
+    crossfade: f32,
+    eq: Equaliser,
+    level: Level,
     region: Option<Region>,
     speed: f64,
     /// Pitch ratio, 2^(semitones/12).
@@ -234,6 +281,12 @@ impl Renderer {
             track: None,
             wsola: None,
             vocal: VocalMode::Original,
+            next: None,
+            tail: None,
+            tail_gain: 0.0,
+            crossfade: 0.0,
+            eq: Equaliser::new(device_rate),
+            level: Level(false),
             region: None,
             speed: 1.0,
             pitch: 1.0,
@@ -262,7 +315,17 @@ impl Renderer {
     fn handle_commands(&mut self) {
         while let Ok(cmd) = self.commands.pop() {
             match cmd {
+                Command::Follow(next) => {
+                    let old = std::mem::replace(&mut self.next, next);
+                    self.release(old);
+                }
+                Command::Crossfade(secs) => self.crossfade = secs.clamp(0.0, 12.0),
+                Command::Level(on) => self.level = Level(on),
+                Command::Equalise(db) => self.eq.set(&db),
                 Command::Load(track, mut wsola) => {
+                    let (next, tail) = (self.next.take(), self.tail.take());
+                    self.release(next);
+                    self.release(tail);
                     wsola.reset(0.0);
                     // Hand the old song back to be freed off the RT thread.
                     let old = (self.track.replace(track), self.wsola.replace(wsola));
@@ -285,6 +348,8 @@ impl Renderer {
                 }
                 Command::Pause => self.running = false,
                 Command::Seek(f) => {
+                    let tail = self.tail.take();
+                    self.release(tail);
                     if let Some(w) = &mut self.wsola {
                         w.set_position(f as f64);
                     }
@@ -320,6 +385,35 @@ impl Renderer {
         }
     }
 
+    /// Have a song freed off this thread.
+    fn release(&mut self, old: Option<(SharedTrack, Box<Wsola>)>) {
+        if let Some((t, w)) = old {
+            if let Err(rtrb::PushError::Full(old)) = self.garbage.push((Some(t), Some(w))) {
+                // Freeing here could stutter; losing it is only memory.
+                std::mem::forget(old);
+            }
+        }
+    }
+
+    /// Go on with the next song. The old one fades out behind it.
+    fn go_on(&mut self, fade: bool) {
+        let Some((track, mut wsola)) = self.next.take() else {
+            return;
+        };
+        wsola.start(self.vocal.of(&track));
+        let old = self.track.replace(track).zip(self.wsola.replace(wsola));
+        if fade {
+            let before = std::mem::replace(&mut self.tail, old);
+            self.tail_gain = 1.0;
+            self.release(before);
+        } else {
+            self.release(old);
+        }
+        self.from = 0.0;
+        self.apply_rate();
+        self.status.followed.fetch_add(1, Ordering::Release);
+    }
+
     /// Transposition = time-stretch then resample. Reading the stretched
     /// signal `pitch` times faster raises pitch by `pitch` and tempo by
     /// `pitch`, so WSOLA runs at `speed / pitch` to cancel the tempo change.
@@ -329,13 +423,30 @@ impl Renderer {
             .as_ref()
             .map_or(self.device_rate, |t| t.original.sample_rate);
         self.step = rate as f64 / self.device_rate as f64 * self.pitch;
-        if let Some(w) = &mut self.wsola {
+        let both = self
+            .wsola
+            .iter_mut()
+            .chain(self.tail.iter_mut().map(|t| &mut t.1));
+        for w in both {
             w.set_speed(self.speed / self.pitch);
         }
     }
 
     /// Next frame at the *source* sample rate.
     fn next_source_frame(&mut self) -> [f32; 2] {
+        if self.next.is_some() && self.region.is_none() && self.running {
+            if let (Some(t), Some(w), Some(n)) = (&self.track, &self.wsola, &self.next) {
+                let left = t.original.len() as f64 - w.next_sample();
+                // Two songs share one resampler, so only songs of one rate
+                // can fade into each other.
+                let rate = t.original.sample_rate;
+                let same = rate == n.0.original.sample_rate;
+                let fade = if same { self.crossfade as f64 } else { 0.0 };
+                if left <= fade * rate as f64 {
+                    self.go_on(fade > 0.0);
+                }
+            }
+        }
         let (Some(track), Some(w)) = (&self.track, &mut self.wsola) else {
             return [0.0; 2];
         };
@@ -362,17 +473,30 @@ impl Renderer {
                     }
                 }
             }
-            if pos >= len as f64 && self.running {
+            if pos >= len as f64 && self.running && self.next.is_none() {
                 self.running = false;
                 self.finish_after_fade = true;
             }
-            let src = match self.vocal {
-                VocalMode::Original => &track.original,
-                VocalMode::Karaoke => &track.karaoke,
-            };
-            w.hop(src);
+            w.hop(self.vocal.of(track));
         }
-        let f = w.pop();
+        let mut f = w.pop().map(|x| x * self.level.of(track));
+        if let Some((track, w)) = &mut self.tail {
+            if w.needs_hop() {
+                w.hop(self.vocal.of(track));
+            }
+            let step = 1.0 / (self.crossfade.max(0.05) * track.original.sample_rate as f32);
+            self.tail_gain -= step;
+            // Equal power: the sum stays as loud as either song.
+            let turn = self.tail_gain.max(0.0) * std::f32::consts::FRAC_PI_2;
+            let old = w.pop();
+            for (x, o) in f.iter_mut().zip(old) {
+                *x = *x * turn.cos() + o * self.level.of(track) * turn.sin();
+            }
+            if self.tail_gain <= 0.0 {
+                let done = self.tail.take();
+                self.release(done);
+            }
+        }
 
         // Click-free transport via a short linear gain ramp.
         let target = if self.running { 1.0 } else { 0.0 };
@@ -422,6 +546,7 @@ impl Renderer {
                 self.a[0] + (self.b[0] - self.a[0]) * self.phase as f32 + n,
                 self.a[1] + (self.b[1] - self.a[1]) * self.phase as f32 + n,
             ];
+            let s = self.eq.run(s);
             self.phase += self.step;
             while self.phase >= 1.0 {
                 self.phase -= 1.0;
@@ -540,6 +665,15 @@ impl Engine {
         self.send(Command::Load(track, wsola));
     }
 
+    /// Go on with this song when the one playing ends, or with none.
+    pub fn follow(&mut self, track: Option<SharedTrack>) {
+        let next = track.map(|t| {
+            let wsola = Box::new(Wsola::new(t.original.sample_rate));
+            (t, wsola)
+        });
+        self.send(Command::Follow(next));
+    }
+
     pub fn status(&self) -> &Arc<EngineStatus> {
         &self.status
     }
@@ -594,10 +728,7 @@ mod tests {
             .map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin() * 0.5)
             .collect();
         let buf = AudioBuffer::new(rate, vec![tone.clone(), tone]);
-        let track = Arc::new(Track {
-            original: buf.clone(),
-            karaoke: buf,
-        });
+        let track = Arc::new(Track::new(buf.clone(), buf));
         let (mut tx, rx) = rtrb::RingBuffer::new(16);
         let (gtx, _grx) = rtrb::RingBuffer::new(4);
         let status = Arc::new(EngineStatus::default());
@@ -652,12 +783,73 @@ mod tests {
         assert!(jump < 0.03, "{jump}");
     }
 
+    /// Two songs of steady tones after each other, and what is heard.
+    fn two_songs(fade: f32) -> (Vec<f32>, Arc<EngineStatus>) {
+        let sr = 48_000;
+        let song = |hz: f32, secs: usize| {
+            let turn = std::f32::consts::TAU * hz / sr as f32;
+            let x = (0..sr * secs).map(|i| (turn * i as f32).sin() * 0.5);
+            let b = AudioBuffer::mono(sr as u32, x.collect());
+            Arc::new(Track::new(b.clone(), b))
+        };
+        let (mut tx, rx) = rtrb::RingBuffer::new(16);
+        let (gtx, _keep) = rtrb::RingBuffer::new(8);
+        let status = Arc::new(EngineStatus::default());
+        let mut r = Renderer::new(sr as u32, rx, gtx, status.clone());
+        let stretch = || Box::new(Wsola::new(sr as u32));
+        let _ = tx.push(Command::Crossfade(fade));
+        let _ = tx.push(Command::Load(song(300.0, 3), stretch()));
+        let _ = tx.push(Command::Follow(Some((song(600.0, 3), stretch()))));
+        let _ = tx.push(Command::Play);
+        let mut out = vec![0f32; sr * 2 * 4];
+        out.chunks_mut(960).for_each(|b| r.render(b, 2, 0.0));
+        (out.chunks(2).map(|f| f[0]).collect(), status)
+    }
+
+    #[test]
+    fn the_next_song_follows_without_a_gap() {
+        let (x, status) = two_songs(0.0);
+        assert_eq!(status.followed(), 1);
+        assert_eq!(status.segments_finished(), 0);
+        assert!(status.is_playing());
+        // Every sample of the first song, then every one of the second.
+        let turn = std::f32::consts::TAU / 48_000.0;
+        let lag = (0..3)
+            .find(|k| (x[100_000 + k] - (turn * 300.0 * 100_000.0).sin() * 0.5).abs() < 0.01)
+            .unwrap();
+        for i in 140_000..150_000 {
+            let want = match i {
+                i if i < 144_000 => (turn * 300.0 * (i % 160) as f32).sin(),
+                i => (turn * 600.0 * ((i - 144_000) % 80) as f32).sin(),
+            };
+            assert!(
+                (x[i + lag] - want * 0.5).abs() < 0.03,
+                "{i}: {}",
+                x[i + lag]
+            );
+        }
+        assert!((zero_crossing_hz(&x[100_000..140_000], 48_000) - 300.0).abs() < 3.0);
+        assert!((zero_crossing_hz(&x[150_000..190_000], 48_000) - 600.0).abs() < 5.0);
+        // The clock is the new song's: 4 s heard, 3 of them the old one.
+        let at = status.clock().last / 48_000.0;
+        assert!((at - 1.0).abs() < 0.06, "{at}");
+    }
+
+    #[test]
+    fn songs_fade_into_each_other() {
+        let (x, status) = two_songs(1.0);
+        let at = status.clock().last / 48_000.0;
+        assert!((at - 2.0).abs() < 0.06, "{at}");
+        assert!((zero_crossing_hz(&x[50_000..95_000], 48_000) - 300.0).abs() < 3.0);
+        assert!((zero_crossing_hz(&x[146_000..190_000], 48_000) - 600.0).abs() < 5.0);
+        let loud = |x: &[f32]| (x.iter().map(|x| x * x).sum::<f32>() / x.len() as f32).sqrt();
+        let (alone, both) = (loud(&x[50_000..90_000]), loud(&x[115_000..125_000]));
+        assert!((both / alone - 1.0).abs() < 0.1, "{alone} {both}");
+    }
+
     fn rig() -> (Renderer, rtrb::Producer<Command>, Arc<EngineStatus>) {
         let buf = AudioBuffer::new(48_000, vec![vec![0.1; 48_000 * 20]]);
-        let track = Arc::new(Track {
-            original: buf.clone(),
-            karaoke: buf,
-        });
+        let track = Arc::new(Track::new(buf.clone(), buf));
         let (mut tx, rx) = rtrb::RingBuffer::new(16);
         let (gtx, _) = rtrb::RingBuffer::new(4);
         let status = Arc::new(EngineStatus::default());

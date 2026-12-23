@@ -8,4 +8,5 @@ pub mod learn;
 pub mod library;
 pub mod lyrics;
 pub mod practice;
+pub mod queue;
 pub mod store;
