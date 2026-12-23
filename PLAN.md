@@ -81,8 +81,8 @@ Phases run one after another. A phase is finished when its check passes. Design 
 
 ## Phase 4: Separate windows (design 4)
 ### 4.1 Prototype
-- [ ] Two borderless windows that move, snap and roll up; measure processor use
-- [ ] Decide: real windows, or dockable panels in one window
+- [x] Two borderless windows that move, snap and roll up; measure processor use
+- [x] Decide: real windows, each redrawing only when its own content moves
 ### 4.2 Split
 - [ ] Shared core: one library, engine and song state for all windows
 - [ ] Start window opening Player, Learn or Band

@@ -103,6 +103,8 @@ LEARN                                   PLAYLIST          LYRICS
 
 **So: prototype two snapping windows and measure them before moving any screen across.** If it is too heavy, the fallback is one window whose panels can be dragged, docked and rolled up.
 
+**Measured** with `examples/windows.rs`, on a busy PC, so the numbers are rough: one moving window took 67 to 87% of a core; four windows with only one moving took 41 to 57% in the same minutes. Earlier, four windows all moving took up to 90%. **So: real windows, and only the one whose content moves redraws.**
+
 **The Player's layout** follows the references in section 2.
 
 ## 5. Matching words to the singing

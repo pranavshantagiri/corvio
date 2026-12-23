@@ -4,6 +4,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Separate windows: measured and decided
+
+**What:** a prototype with four windows without borders that move, snap and roll up, and the code for snapping with its tests.
+
+**Why:** 4.1: find out whether separate windows cost too much before moving any screen.
+
+**Result:** real windows, each redrawing by itself. Four with only one moving cost no more than a single one (41 and 57% of a core against 87 and 67% in the same minutes). Redrawing all of them together is too expensive.
+
+**Not covered:** the PC was in use, so the numbers vary a lot. Dragging a window in the prototype was never seen to work in an automatic test; only the snapping rules are tested.
+
 ### The engine can go from one song to the next
 
 **What:** the engine takes the next song early and goes on with it at the exact sample where the last one ends, or fades one into the other. It can also play every song equally loud (measured as broadcasters do, brought to -18 LUFS) and has a 10-band equaliser. A play queue with shuffle and repeat, without any screen yet.

@@ -13,6 +13,8 @@ mod mascot;
 mod practice;
 mod scene;
 mod settings;
+#[cfg(test)]
+mod snap;
 mod theme;
 mod visual;
 mod widgets;
