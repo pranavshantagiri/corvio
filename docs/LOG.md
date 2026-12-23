@@ -4,6 +4,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Lyrics saved by foobar2000
+
+**What:** songs without lyrics of their own also use what foobar2000's lyrics components saved. Those files are only read.
+
+**Why:** Phase 5.3.
+
+**Result:** a test checks that a song never gets another artist's lyrics or those of a longer title. Every file of a real foobar2000 folder is found by its artist and title.
+
+**Not tested:** a foobar2000 kept anywhere but in Program Files is not found.
+
 ### No gap between MP3s
 
 **What:** the silence that MP3 and Ogg encoders add at both ends of a song (and note in the file) is left out. Lyrics saved for a song with that silence are moved by the same amount, once.

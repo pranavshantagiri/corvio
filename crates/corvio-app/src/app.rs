@@ -805,7 +805,7 @@ impl App {
         self.last_results.clear();
 
         // Automatic lyrics, local sources first (no network):
-        // library -> tags embedded in the file -> .lrc/.txt next to it.
+        // library -> tags in the file -> .lrc/.txt next to it -> foobar2000.
         self.lyrics = Lyrics::default();
         self.lyrics_source.clear();
         self.lyrics_job += 1;
@@ -818,8 +818,16 @@ impl App {
                 auto::from_embedded(r.meta.lyrics.as_deref())
                     .map(|f| (f.text, f.source.to_string()))
             })
+            .or_else(|| auto::find_sidecar(&r.path, &title).map(|f| (f.text, f.source.to_string())))
             .or_else(|| {
-                auto::find_sidecar(&r.path, &title).map(|f| (f.text, f.source.to_string()))
+                // Tests must not depend on what is on this computer.
+                let dirs = if cfg!(test) {
+                    Vec::new()
+                } else {
+                    auto::foobar_folders()
+                };
+                auto::find_in_folders(&dirs, &artist, &title)
+                    .map(|f| (f.text, "foobar2000".to_string()))
             });
         match local {
             Some((text, source)) => {

@@ -365,6 +365,61 @@ pub fn find_sidecar(audio: &Path, title: &str) -> Option<Found> {
     None
 }
 
+/// Where foobar2000's lyrics components keep what they found. The last two are
+/// for versions that keep everything beside the program.
+pub fn foobar_folders() -> Vec<PathBuf> {
+    let in_dir = |var: &str, rest: &str| Some(PathBuf::from(std::env::var_os(var)?).join(rest));
+    let all = [
+        in_dir("APPDATA", "foobar2000-v2/lyrics"),
+        in_dir("APPDATA", "foobar2000/lyrics"),
+        in_dir("ProgramFiles", "foobar2000/profile/lyrics"),
+        in_dir("ProgramFiles(x86)", "foobar2000/profile/lyrics"),
+    ];
+    all.into_iter().flatten().filter(|d| d.is_dir()).collect()
+}
+
+/// Lyrics kept as "Artist - Title.lrc" in a folder of another player.
+pub fn find_in_folders(dirs: &[PathBuf], artist: &str, title: &str) -> Option<Found> {
+    let artists = [norm(artist), norm(&primary_artist(artist))];
+    let titles: Vec<String> = title_candidates(title).iter().map(|t| norm(t)).collect();
+    if artists[1].is_empty() || titles.iter().all(String::is_empty) {
+        return None;
+    }
+    let mut best: Option<(bool, usize, PathBuf)> = None;
+    let files = dirs.iter().filter_map(|d| std::fs::read_dir(d).ok());
+    for p in files.flatten().flatten().map(|e| e.path()) {
+        let is = |x: &str| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(x));
+        let Some(stem) = p.file_stem().map(|s| s.to_string_lossy()) else {
+            continue;
+        };
+        let Some((by, name)) = stem.split_once(" - ").filter(|_| is("lrc") || is("txt")) else {
+            continue;
+        };
+        if !artists.contains(&norm(by)) && !artists.contains(&norm(&primary_artist(by))) {
+            continue;
+        }
+        // The full title before a shortened one, and timed before plain.
+        let Some(k) = titles
+            .iter()
+            .position(|t| !t.is_empty() && *t == norm(name))
+        else {
+            continue;
+        };
+        let this = (is("txt"), k, p);
+        if best.as_ref().is_none_or(|b| this < *b) {
+            best = Some(this);
+        }
+    }
+    let p = best?.2;
+    let text = std::fs::read_to_string(&p).ok()?;
+    let synced = super::lrc::parse(&text).is_synced();
+    (!text.trim().is_empty()).then_some(Found {
+        text,
+        source: Source::Sidecar(p),
+        synced,
+    })
+}
+
 pub fn from_embedded(tag_text: Option<&str>) -> Option<Found> {
     let text = tag_text?.trim();
     if text.is_empty() {
@@ -381,6 +436,30 @@ pub fn from_embedded(tag_text: Option<&str>) -> Option<Found> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_lyrics_of_other_players() {
+        let dir = std::env::temp_dir().join(format!("corvio-lyrics-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in [
+            ("Some Band - A Song.lrc", "[00:01.00]timed"),
+            ("Some Band - A Song.txt", "plain"),
+            ("Other Band - A Song.lrc", "[00:01.00]other"),
+            ("Some Band - A Song Too.lrc", "[00:01.00]too"),
+            ("notes.txt", "x"),
+        ] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let find =
+            |a: &str, t: &str| find_in_folders(&[dir.clone()], a, t).map(|f| (f.text, f.synced));
+        let timed = Some(("[00:01.00]timed".to_string(), true));
+        assert_eq!(find("Some Band", "A Song"), timed);
+        assert_eq!(find("some band", "A Song (Remastered)"), timed);
+        assert_eq!(find("Third Band", "A Song"), None);
+        assert_eq!(find("Some Band", "Song"), None);
+        assert_eq!(find("", "A Song"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn cleans_titles() {

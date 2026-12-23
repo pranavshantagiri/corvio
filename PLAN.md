@@ -108,7 +108,7 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Cover page: large cover, track details, synced lyrics, waveform
 - [x] Mini player: the player's small window
 - [ ] Full-screen lyrics
-- [ ] Read lyrics saved by foobar2000
+- [x] Read lyrics saved by foobar2000
 
 **Check:** a week as the only music player.
 
