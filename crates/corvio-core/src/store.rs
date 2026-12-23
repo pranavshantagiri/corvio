@@ -13,6 +13,7 @@ use crate::dsp::fingerprint::{ber, from_bytes, to_bytes, MATCH_BER};
 use crate::learn::srs::{quality_from_score, review, SrsState};
 use crate::library::TrackRow;
 use crate::lyrics::{lrc, remap};
+use crate::practice::coach::Focus;
 
 pub type SongId = i64;
 
@@ -42,6 +43,13 @@ pub struct LineProgress {
     pub best_score: f32,
     pub attempts: u32,
     pub srs: SrsState,
+}
+
+/// Which exercises a line has passed. It is learned when both are.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Lamps {
+    pub timing: bool,
+    pub tune: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -89,6 +97,13 @@ CREATE TABLE IF NOT EXISTS line_progress (
     interval_days REAL NOT NULL DEFAULT 0,
     reps          INTEGER NOT NULL DEFAULT 0,
     due_at        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (song_id, line_index)
+);
+CREATE TABLE IF NOT EXISTS lamps (
+    song_id    INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    line_index INTEGER NOT NULL,
+    timing     INTEGER NOT NULL DEFAULT 0,
+    tune       INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (song_id, line_index)
 );
 CREATE TABLE IF NOT EXISTS cards (
@@ -289,22 +304,22 @@ impl Store {
         }
         // Scores for a line that no longer exists mean nothing; drop them.
         // Go through negative numbers so lines never collide on the way.
-        self.conn.execute(
-            "UPDATE line_progress SET line_index = -1 - line_index WHERE song_id = ?1",
-            [id],
-        )?;
-        for (i, to) in map.iter().enumerate() {
-            if let Some(to) = to {
-                self.conn.execute(
-                    "UPDATE line_progress SET line_index = ?3 WHERE song_id = ?1 AND line_index = ?2",
-                    params![id, -1 - i as i64, *to as i64],
-                )?;
+        for table in ["line_progress", "lamps"] {
+            let flip =
+                format!("UPDATE {table} SET line_index = -1 - line_index WHERE song_id = ?1");
+            self.conn.execute(&flip, [id])?;
+            let place = format!(
+                "UPDATE {table} SET line_index = ?3 WHERE song_id = ?1 AND line_index = ?2"
+            );
+            for (i, to) in map.iter().enumerate() {
+                if let Some(to) = to {
+                    let at = params![id, -1 - i as i64, *to as i64];
+                    self.conn.execute(&place, at)?;
+                }
             }
+            let rest = format!("DELETE FROM {table} WHERE song_id = ?1 AND line_index < 0");
+            self.conn.execute(&rest, [id])?;
         }
-        self.conn.execute(
-            "DELETE FROM line_progress WHERE song_id = ?1 AND line_index < 0",
-            [id],
-        )?;
         Ok(())
     }
 
@@ -427,6 +442,33 @@ impl Store {
         self.conn
             .execute("DELETE FROM annotations WHERE id = ?1", [id])?;
         Ok(())
+    }
+
+    // ---- exercises passed, line by line -----------------------------------
+
+    pub fn light(&self, song: SongId, line: i64, focus: Focus) -> Result<()> {
+        let name = match focus {
+            Focus::Timing => "timing",
+            Focus::Tune => "tune",
+        };
+        self.conn.execute(
+            &format!(
+                "INSERT INTO lamps (song_id, line_index, {name}) VALUES (?1, ?2, 1)
+                 ON CONFLICT(song_id, line_index) DO UPDATE SET {name} = 1"
+            ),
+            [song, line],
+        )?;
+        Ok(())
+    }
+
+    pub fn lamps(&self, song: SongId) -> Result<HashMap<i64, Lamps>> {
+        let ask = "SELECT line_index, timing, tune FROM lamps WHERE song_id = ?1";
+        let mut stmt = self.conn.prepare(ask)?;
+        let rows = stmt.query_map([song], |r| {
+            let (timing, tune) = (r.get(1)?, r.get(2)?);
+            Ok((r.get(0)?, Lamps { timing, tune }))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // ---- line progress (SRS on sung lines) --------------------------------
@@ -611,6 +653,10 @@ mod tests {
         for (line, score) in [(0, 50.0), (1, 60.0), (2, 70.0)] {
             st.record_line_result(s, line, score, 0).unwrap();
         }
+        st.light(s, 0, Focus::Tune).unwrap();
+        st.light(s, 1, Focus::Timing).unwrap();
+        st.light(s, 1, Focus::Tune).unwrap();
+        st.light(s, 2, Focus::Timing).unwrap();
         // Another version: an extra first line, and "three" is missing.
         st.set_lyrics(s, "[00:00.50]intro\n[00:01.00]One,\n[00:02.00]Two")
             .unwrap();
@@ -618,6 +664,10 @@ mod tests {
         let p = st.line_progress(s).unwrap();
         assert_eq!(p.len(), 2);
         assert_eq!((p[&1].best_score, p[&2].best_score), (50.0, 60.0));
+        let l = st.lamps(s).unwrap();
+        assert_eq!(l.len(), 2);
+        assert_eq!((l[&1].timing, l[&1].tune), (false, true));
+        assert_eq!((l[&2].timing, l[&2].tune), (true, true));
     }
 
     #[test]

@@ -4,6 +4,13 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Two lamps per line
+- **What:** in Learn, each line shows a lamp for Timing and one for Tune, lit when passed at full speed. The panel's title counts them for the song. Lamps move with their words when the lyrics change. Lines without words are passed over and have no lamps.
+- **Why:** design 6: a line is learned when both are passed. Without the skip, Auto-next would have kept a singer on an instrumental line for nine tries.
+- **Checked:** 73 core and 9 app tests. The demo voice went through the whole verse on one click in Timing (100, 99, 100, 75). In Tune it passed the first three lines (73, 76, 88) and the check ended during the fourth.
+- **For testing:** the stand-in microphone now sings from the place in the song where recording starts.
+- **Known:** lines sung well in earlier versions start with their lamps off.
+
 ### Learn: Timing and Tune
 - **What:** two exercises instead of the mixed steps; the one-note step is gone. Timing marks when each word starts and how long it is held, shows the singer's sound under the words and turns missed words red. A pass goes on to the next line (Auto-next). Three misses in a row slow the line to 75%, then 50%; a pass brings the speed back. Space stops practice.
 - **Why:** design 6. One exercise judges one thing, so the singer knows what to change.

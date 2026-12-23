@@ -574,6 +574,13 @@ pub fn meter(ui: &mut Ui, level: f32, size: Vec2) {
     }
 }
 
+/// A small round lamp.
+pub fn lamp(p: &egui::Painter, at: egui::Pos2, on: bool) {
+    let t = th();
+    p.circle_filled(at, 4.0, if on { t.you } else { t.well });
+    p.circle_stroke(at, 4.5, Stroke::new(1.0, if on { t.you } else { t.weak }));
+}
+
 /// The line being sung. Each word fills from left to right for as long as it
 /// is held.
 pub fn sung_line(ui: &mut Ui, words: &[&WordTick], pos: f64, size: f32) {

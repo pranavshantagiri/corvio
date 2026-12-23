@@ -149,7 +149,7 @@ impl Practice {
                 max_secs,
                 accompany,
             } => {
-                self.recorder.clear();
+                self.recorder.cue(accompany.map_or(0.0, |a| a.0));
                 self.rec.clear();
                 self.vad = Vad::new(self.recorder.sample_rate(), VadConfig::default());
                 let accompany_seen = accompany.map(|(s, e, sp)| self.play(engine, s, e, sp, true));

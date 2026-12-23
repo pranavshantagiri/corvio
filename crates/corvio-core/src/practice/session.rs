@@ -126,6 +126,7 @@ pub struct Session {
 
 impl Session {
     /// `spans`: `(start, end)` in seconds for every lyric line of the song.
+    /// Lines without words have an empty span and are passed over.
     /// `lines`: inclusive range of lines to practise.
     pub fn new(mut cfg: PracticeConfig, spans: Vec<(f64, f64)>, lines: (usize, usize)) -> Self {
         cfg.speeds.retain(|s| *s > 0.0 && *s < 1.0);
@@ -137,7 +138,11 @@ impl Session {
         let units = if spans.is_empty() {
             Vec::new()
         } else {
-            units((lines.0, last), cfg.order)
+            // Nothing to sing in them, nothing to learn.
+            let sung = |u: &Unit| (u.0..=u.1).any(|i| spans[i].1 > spans[i].0);
+            let mut all = units((lines.0, last), cfg.order);
+            all.retain(sung);
+            all
         };
         Self {
             cfg,
@@ -387,6 +392,15 @@ mod tests {
             (s.results[1].best_score, s.results[1].passed),
             (20.0, false)
         );
+    }
+
+    #[test]
+    fn passes_over_lines_without_words() {
+        let spans = vec![(0.0, 2.0), (2.0, 2.0), (4.0, 6.0)];
+        let mut s = Session::new(PracticeConfig::default(), spans, (0, 2));
+        s.start();
+        sing(&mut s, 90.0);
+        assert_eq!(s.current_unit(), Some((2, 2)));
     }
 
     #[test]

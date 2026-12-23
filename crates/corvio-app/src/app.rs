@@ -25,7 +25,7 @@ use corvio_core::practice::score::AttemptScore;
 use corvio_core::practice::session::{PracticeConfig, Stage, Turn, UnitResult};
 use corvio_core::practice::take::LivePitch;
 use corvio_core::store::{
-    Annotation, Card, LineProgress, SongId, SongRow, Store, ANNOTATION_KINDS,
+    Annotation, Card, Lamps, LineProgress, SongId, SongRow, Store, ANNOTATION_KINDS,
 };
 
 use crate::controls::{section, well, Controls, Icon, Key};
@@ -102,6 +102,11 @@ enum Tab {
     Settings,
 }
 
+/// Can this line be sung? Some lyrics mark an instrumental part with a note.
+fn has_words(line: &str) -> bool {
+    line.chars().any(char::is_alphanumeric)
+}
+
 struct DueLineView {
     song: SongRow,
     line: i64,
@@ -128,6 +133,7 @@ pub struct App {
     lyrics: Lyrics,
     annotations: Vec<Annotation>,
     progress: std::collections::HashMap<i64, LineProgress>,
+    lamps: std::collections::HashMap<i64, Lamps>,
 
     selected: Option<usize>,
     pending_select: Option<usize>,
@@ -418,6 +424,7 @@ impl App {
             lyrics: Lyrics::default(),
             annotations: Vec::new(),
             progress: Default::default(),
+            lamps: Default::default(),
             selected: None,
             hover_line: None,
             pending_select: None,
@@ -703,9 +710,11 @@ impl App {
         if let (Some(st), Some(id)) = (&self.store, id) {
             self.annotations = st.annotations(id).unwrap_or_default();
             self.progress = st.line_progress(id).unwrap_or_default();
+            self.lamps = st.lamps(id).unwrap_or_default();
         } else {
             self.annotations.clear();
             self.progress.clear();
+            self.lamps.clear();
         }
     }
 
@@ -1056,7 +1065,11 @@ impl App {
             .lyrics
             .lines
             .iter()
-            .map(|l| (l.start.unwrap_or(0.0), l.end.unwrap_or(0.0)))
+            .map(|l| {
+                let start = l.start.unwrap_or(0.0);
+                let sung = l.end.filter(|_| has_words(&l.text));
+                (start, sung.unwrap_or(start))
+            })
             .collect();
         let cfg = PracticeConfig {
             focus: self.exercise(),
@@ -1125,6 +1138,11 @@ impl App {
     fn record_results(&mut self, results: Vec<UnitResult>) {
         let id = self.song.as_ref().and_then(|s| s.id);
         for r in &results {
+            if let (Some(st), Some(id), true) = (&self.store, id, r.passed) {
+                for line in r.unit.0..=r.unit.1 {
+                    let _ = st.light(id, line as i64, r.focus);
+                }
+            }
             // Never sung at full speed: that says nothing about how well the
             // line is known, so leave its review schedule alone.
             if r.focus == Focus::Timing || r.best_score == 0.0 {

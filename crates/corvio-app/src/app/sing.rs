@@ -221,7 +221,7 @@ impl App {
             .engine
             .as_ref()
             .map_or(0, |e| e.status().segments_finished());
-        mic.clear();
+        mic.cue(start);
         self.send(Command::PlayRegion(region));
         self.singing = Some(Singing {
             live: LivePitch::new(mic.sample_rate()),

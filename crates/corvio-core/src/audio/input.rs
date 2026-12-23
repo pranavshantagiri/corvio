@@ -16,8 +16,9 @@ pub struct Recorder {
     rx: rtrb::Consumer<f32>,
     sample_rate: u32,
     level: Arc<AtomicU32>,
-    /// Tells a stand-in microphone to start again.
+    /// Tells a stand-in microphone to start again, and from which second.
     cleared: Arc<AtomicU32>,
+    from: Arc<AtomicU32>,
 }
 
 impl Recorder {
@@ -49,28 +50,34 @@ impl Recorder {
             sample_rate,
             level,
             cleared: Default::default(),
+            from: Default::default(),
         })
     }
 
     /// A stand-in microphone that "hears" `samples` in real time, starting
-    /// over at each [`clear`](Self::clear). For testing without a device.
+    /// over at each [`clear`](Self::clear) and [`cue`](Self::cue). For testing
+    /// without a device.
     pub fn simulated(samples: Vec<f32>, sample_rate: u32) -> Self {
         let (mut tx, rx) = rtrb::RingBuffer::new(sample_rate as usize * 60);
         let level = Arc::new(AtomicU32::new(0));
         let cleared = Arc::new(AtomicU32::new(0));
-        let (lv, cl) = (level.clone(), cleared.clone());
+        let start: Arc<AtomicU32> = Default::default();
+        let (lv, cl, st) = (level.clone(), cleared.clone(), start.clone());
         std::thread::spawn(move || {
             let (mut from, mut sent, mut seen) = (std::time::Instant::now(), 0usize, 0);
+            let mut first = 0;
             while !tx.is_abandoned() {
                 std::thread::sleep(std::time::Duration::from_millis(5));
                 if cl.load(Ordering::Relaxed) != seen {
                     seen = cl.load(Ordering::Relaxed);
                     (from, sent) = (std::time::Instant::now(), 0);
+                    let secs = f32::from_bits(st.load(Ordering::Relaxed));
+                    first = (secs * sample_rate as f32) as usize;
                 }
                 let due = (from.elapsed().as_secs_f64() * sample_rate as f64) as usize;
                 let mut peak = 0.0f32;
                 for i in sent..due {
-                    let s = samples.get(i).copied().unwrap_or(0.0);
+                    let s = samples.get(first + i).copied().unwrap_or(0.0);
                     peak = peak.max(s.abs());
                     let _ = tx.push(s);
                 }
@@ -84,6 +91,7 @@ impl Recorder {
             sample_rate,
             level,
             cleared,
+            from: start,
         }
     }
 
@@ -108,6 +116,13 @@ impl Recorder {
             out.extend_from_slice(b);
             chunk.commit_all();
         }
+    }
+
+    /// [`clear`](Self::clear) for a recording that starts `secs` into the
+    /// song. A stand-in singer then sings from there.
+    pub fn cue(&mut self, secs: f64) {
+        self.from.store((secs as f32).to_bits(), Ordering::Relaxed);
+        self.clear();
     }
 
     /// Discard anything captured so far.

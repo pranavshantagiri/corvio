@@ -56,12 +56,23 @@ impl App {
             .frame(bare(6))
             .show_separator_line(false)
             .show(ctx, |ui| {
-                let n = self.lyrics.lines.len();
+                let lines = &self.lyrics.lines;
+                let n = match self.way {
+                    Way::Learn => lines.iter().filter(|l| has_words(&l.text)).count(),
+                    _ => lines.len(),
+                };
+                let lit = |f: fn(&Lamps) -> bool| self.lamps.values().filter(|l| f(l)).count();
+                let way = self.way;
+                let (timing, tune) = (lit(|l| l.timing), lit(|l| l.tune));
                 section(
                     ui,
                     "Lyrics",
                     |ui| {
-                        ui.label(RichText::new(n.to_string()).small().weak());
+                        let text = match way {
+                            Way::Learn => format!("Timing {timing}/{n}   Tune {tune}/{n}"),
+                            _ => n.to_string(),
+                        };
+                        ui.label(RichText::new(text).small().weak());
                     },
                     |ui| self.line_list(ui),
                 );
@@ -1112,7 +1123,19 @@ impl App {
                         t.weak,
                     );
                     p.galley(rect.left_top() + Vec2::new(32.0, 4.0), galley, color);
-                    if let Some(s) = score {
+                    if self.way == Way::Learn {
+                        if has_words(&l.text) {
+                            let lit = self.lamps.get(&(i as i64)).copied().unwrap_or_default();
+                            let at = rect.right_center() - Vec2::new(12.0, 0.0);
+                            widgets::lamp(p, at - Vec2::new(14.0, 0.0), lit.timing);
+                            widgets::lamp(p, at, lit.tune);
+                            r.clone().on_hover_ui(|ui| {
+                                let on = |x| if x { "passed" } else { "to do" };
+                                ui.label(format!("Timing {}", on(lit.timing)));
+                                ui.label(format!("Tune {}", on(lit.tune)));
+                            });
+                        }
+                    } else if let Some(s) = score {
                         p.text(
                             rect.right_center() - Vec2::new(8.0, 0.0),
                             egui::Align2::RIGHT_CENTER,
