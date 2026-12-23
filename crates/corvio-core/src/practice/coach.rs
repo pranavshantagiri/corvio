@@ -109,6 +109,10 @@ pub fn word_ticks(line: &LyricLine, envelope: &[f32]) -> Vec<WordTick> {
     for i in 1..out.len() {
         out[i - 1].end = out[i].start;
     }
+    let own = line.words.iter().filter(|w| !w.text.trim().is_empty());
+    for (o, w) in out.iter_mut().zip(own) {
+        o.end = w.end.map_or(o.end, |e| e.min(o.end).max(o.start));
+    }
     out
 }
 
@@ -134,7 +138,8 @@ pub fn find_words(lyrics: &[LyricLine], voice: &Voice) -> Vec<Vec<WordTick>> {
             let mut own = word_ticks(l, &[]);
             // Word times say when a word starts. The last one would seem to
             // last until the next line.
-            if let Some(w) = own.last_mut().filter(|w| !w.estimated) {
+            let open = l.words.last().is_some_and(|w| w.end.is_none());
+            if let Some(w) = own.last_mut().filter(|_| open) {
                 w.end = words::release(w.start, w.end, voice);
             }
             return own;

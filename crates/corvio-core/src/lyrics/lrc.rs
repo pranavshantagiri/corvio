@@ -13,6 +13,8 @@ use std::fmt::Write as _;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Word {
     pub start: f64,
+    /// When it is let go, if the lyrics say.
+    pub end: Option<f64>,
     pub text: String,
 }
 
@@ -166,12 +168,24 @@ impl Lyrics {
             if line.words.is_empty() {
                 out.push_str(&line.text);
             } else {
-                let words: Vec<String> = line
-                    .words
-                    .iter()
-                    .map(|w| format!("<{}>{}", &format_ts(w.start)[1..9], w.text))
-                    .collect();
-                out.push_str(&words.join(" "));
+                let ts = |t: f64| format!("<{}>", format_ts(t).trim_matches(['[', ']']));
+                // Keep what stands between the words: not every language
+                // puts spaces there.
+                let mut rest = line.text.as_str();
+                for (i, w) in line.words.iter().enumerate() {
+                    match rest.split_once(w.text.as_str()) {
+                        Some((gap, after)) => {
+                            out.push_str(gap);
+                            rest = after;
+                        }
+                        None if i > 0 => out.push(' '),
+                        None => {}
+                    }
+                    let _ = write!(out, "{}{}", ts(w.start), w.text);
+                    if let Some(e) = w.end {
+                        out.push_str(&ts(e));
+                    }
+                }
             }
             out.push('\n');
         }
@@ -321,14 +335,36 @@ fn push_word(words: &mut Vec<Word>, plain: &mut String, start: Option<f64>, text
     if let (Some(start), false) = (start, t.is_empty()) {
         words.push(Word {
             start,
+            end: None,
             text: t.to_string(),
         });
+    } else if let (Some(end), Some(w)) = (start, words.last_mut()) {
+        // A time with no word after it ends the word before.
+        w.end = w.end.or(Some(end));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_ends_are_saved() {
+        let text = "[00:01.00]<00:01.00>One<00:01.40> <00:01.50>two<00:02.75>\n";
+        let l = parse(text);
+        assert_eq!(l.lines[0].text, "One two");
+        let w = &l.lines[0].words;
+        assert_eq!(
+            (w[0].end, w[1].start, w[1].end),
+            (Some(1.4), 1.5, Some(2.75))
+        );
+        assert_eq!(l.to_lrc(), text);
+        // Without spaces between words, none are added.
+        let text = "[00:01.00]<00:01.00>\u{4f60}<00:01.50>\u{597d}\n";
+        let l = parse(text);
+        assert_eq!(l.lines[0].text, "\u{4f60}\u{597d}");
+        assert_eq!(l.to_lrc(), text);
+    }
 
     #[test]
     fn parses_basic_lrc() {

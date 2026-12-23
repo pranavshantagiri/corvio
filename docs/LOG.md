@@ -4,6 +4,11 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Lyrics can say when a word ends
+- **What:** a time after a word in the lyrics now ends that word, and is written back. Before, only starts were kept.
+- **Also fixed:** saving word times put spaces between words in languages that have none.
+- **Checked:** two tests: read and written back unchanged.
+
 ### Plan: rooms for a band, phones at the very end
 - **What:** the band phase now has rooms where each person picks a part. Harmony gets a voice line over the notes with a score for moving between them. Android and iPhone apps come after everything else, and only the final edition stays for download.
 - **Why:** asked for by the owner.
