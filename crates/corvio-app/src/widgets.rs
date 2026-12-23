@@ -369,8 +369,33 @@ pub fn pitch_plot(ui: &mut Ui, reference: &[Option<f32>], user: &[Option<f32>], 
 }
 
 pub fn fmt_time(secs: f64) -> String {
-    let s = secs.max(0.0);
-    format!("{}:{:04.1}", (s / 60.0) as u32, s % 60.0)
+    // Cut, not rounded: 59.96 must not read "0:60.0".
+    let t = (secs.max(0.0) * 10.0) as u64;
+    format!("{}:{:02}.{}", t / 600, t / 10 % 60, t % 10)
+}
+
+/// A running clock. Every digit has the same room, and there is room for the
+/// longest time in the song, so nothing beside it moves as it counts.
+pub fn clock(ui: &mut Ui, secs: f64, longest: f64, size: f32) {
+    let text = fmt_time(secs);
+    let font = egui::FontId::proportional(size);
+    let (cell, dot, high) = ui.fonts(|f| {
+        let w = |c| f.glyph_width(&font, c);
+        let cell = ('0'..='9').map(w).fold(0.0, f32::max);
+        (cell, w(':').max(w('.')) + 1.0, f.row_height(&font))
+    });
+    let room = |c: char| if c.is_ascii_digit() { cell } else { dot };
+    let width = |s: &str| s.chars().map(room).sum::<f32>();
+    let full = width(&fmt_time(longest)).max(width(&text));
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(full, high), Sense::hover());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
+    let mut x = rect.right() - width(&text);
+    for c in text.chars() {
+        let at = Pos2::new(x + room(c) * 0.5, rect.center().y);
+        ui.painter()
+            .text(at, egui::Align2::CENTER_CENTER, c, font.clone(), th().song);
+        x += room(c);
+    }
 }
 
 /// What the coach's lane shows for the current line.

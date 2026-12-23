@@ -916,12 +916,7 @@ impl App {
             self.main_controls(ui);
             well(ui, |ui| {
                 ui.set_height(26.0);
-                let t = th();
-                ui.label(
-                    RichText::new(widgets::fmt_time(pos))
-                        .size(20.0)
-                        .color(t.song),
-                );
+                widgets::clock(ui, pos, duration, 20.0);
                 ui.label(RichText::new(widgets::fmt_clock(duration)).weak());
             });
             ui.add_space(8.0);

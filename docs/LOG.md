@@ -4,6 +4,11 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### The clock no longer pushes the controls
+- **What:** every digit of the running time has the same width, with room for the song's longest time. It also cuts tenths instead of rounding, which used to show "0:60.0" for a moment.
+- **Why:** the owner saw Singer, Key and Speed wobble as the time ran, because a 1 is narrower than an 8.
+- **Checked:** five screenshots of a playing song compared pixel by pixel: the controls are identical.
+
 ### Choose microphone and headphones
 - **What:** Settings > Sound lists what is connected, with a level meter to try the microphone. The two delays moved there. Changing headphones keeps the song where it is. A chosen device that is not connected is replaced by the Windows default, and the status bar says so.
 - **Why:** Windows often picks the wrong one, such as a webcam's microphone.
