@@ -211,3 +211,13 @@ The research does not show that rhythm-first beats learning both together. Estab
 **Rooms.** One person opens a room and the others on the same Wi-Fi join it. Everyone sees the same moment of the same song, each with their own part: the flute its notes, the violin its notes, the singer the lyrics.
 
 **About zero delay.** Nothing sent over a network arrives in no time, but it does not have to. Every device keeps the same clock and is told a little ahead what to do, so all of them act at the same moment. The aim is under 10 ms between screens on one Wi-Fi, which nobody can see. The players hear each other through the air, so their own sound is not sent at all. Playing together live from different houses is another matter: the internet takes 30 to 100 ms, and players notice 20 to 30.
+
+## 9. Lesson packs
+
+Paid services teach several instruments with courses, thousands of songs, notes and loops. Corvio can do the teaching part for free, if people can write the courses themselves.
+
+- **A pack is a folder of plain files**: a list of steps, each with notes or tabs, a loop, a target speed and what counts as passed. Files can be compared and reviewed on GitHub like code.
+- **One public collection**, a folder per instrument. A script checks the format; a person checks the content and its licence.
+- **Songs stay with their owners.** A pack never holds a recording, lyrics or a transcription of a protected song. It may name a song and hold sections, loops, speeds and exercises, which Corvio applies to the copy the player already has. Original, public domain and openly licensed music may be included whole.
+- **No program code in a pack**, only data, so installing one is safe.
+- **Selling** needs payments, accounts, refunds, tax and checking what is uploaded. Not before 1.0; a link to support the maker comes first.

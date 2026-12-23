@@ -125,6 +125,16 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [ ] Phones and tablets join a room from their browser and show their part
 - [ ] Setlist, count-in, click; a harmony part per person
 
+## Lesson packs (design 9), after the Band
+- [ ] Open file format: steps with notes, tabs, loops, target speed and what counts as passed; one folder per pack
+- [ ] Play a pack in Learn: voice first, then piano, guitar, bass, drums, flute and violin
+- [ ] Make and edit a pack inside Corvio, from a song or from nothing
+- [ ] Public collection on GitHub, one folder per instrument; every change checked by a script and a person
+- [ ] Browse, install and update packs in Corvio; free, no account; nothing is fetched until asked
+- [ ] Rules for contributors: own work, public domain or open licence only; no recordings, lyrics or notes of protected songs
+- [ ] First packs: one short course for each instrument
+- [ ] Link to support a pack's maker. Selling packs: decide after 1.0
+
 ## Later: Crovious moving
 - [x] His parts, drawn by the owner: `art/crovious`, with joints in `rig.json`
 - [ ] Joints, poses and swaps for the parts

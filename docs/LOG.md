@@ -4,6 +4,14 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Lesson packs planned
+
+**What:** a plan for free courses that anyone can write, for each instrument, shared through a public collection (PLAN.md, design 9).
+
+**Why:** asked for, after seeing a paid service with courses for several instruments.
+
+**Result:** plan only, nothing built. The rules on protected songs are a cautious reading, not legal advice.
+
 ### The word finder says when it is not sure
 - **What:** every word now has a confidence, and in Learn a word with a doubtful time is drawn hollow. Word times are also a little better.
 - **How:** the finder searches three times, each from another guessed singing speed. Where the searches agree the word is nearly always right. For each line it now goes on from the search the others are closest to, instead of one search for the whole song.
