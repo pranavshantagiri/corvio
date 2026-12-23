@@ -126,6 +126,11 @@ pub(super) struct Wish {
     pub shift: Option<(usize, usize)>,
 }
 
+fn count(n: usize, what: &str) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!("{n} {what}{s}")
+}
+
 fn long(secs: f64) -> String {
     let min = (secs / 60.0).round() as u64;
     match min / 60 {
@@ -319,8 +324,8 @@ impl App {
             play = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let (n, all) = (self.found.len(), self.index.tracks.len());
             let count = match self.shelf.view {
-                View::Albums => format!("{} albums", self.shelf.albums.len()),
-                View::Artists => format!("{} artists", self.shelf.artists.len()),
+                View::Albums => count(self.shelf.albums.len(), "album"),
+                View::Artists => count(self.shelf.artists.len(), "artist"),
                 _ => format!("{n} of {all} tracks"),
             };
             ui.label(RichText::new(count).weak());
@@ -580,7 +585,7 @@ impl App {
         };
         let (mut back, mut play, mut mixed) = (false, None, false);
         let secs: f64 = tracks.iter().map(|&i| self.index.tracks[i].duration).sum();
-        let about = format!("{} tracks   {}", tracks.len(), long(secs));
+        let about = format!("{}   {}", count(tracks.len(), "track"), long(secs));
         ui.horizontal(|ui| {
             if let Page::Album(a) = page {
                 let (art, _) = ui.allocate_exact_size(Vec2::splat(120.0), egui::Sense::hover());

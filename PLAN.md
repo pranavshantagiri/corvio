@@ -84,11 +84,12 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Two borderless windows that move, snap and roll up; measure processor use
 - [x] Decide: real windows, each redrawing only when its own content moves
 ### 4.2 Split
-- [ ] Shared core: one library, engine and song state for all windows
+- [x] Shared core: one library, engine and song state for all windows
 - [ ] Start window opening Player, Learn or Band
-- [ ] Snapping to windows and screen edges; docked groups move together
-- [ ] Remember positions; bring back windows left on a missing screen
-- [ ] "Open in Learn" at the current position
+- [x] Player, lyrics, queue and equaliser each in a small window; roll up with a double-click
+- [x] Snapping to windows and screen edges; docked groups move together
+- [x] Remember positions; bring back windows left on a missing screen
+- [x] "Sing" in the Player opens the song there at the current position
 
 **Check:** all windows open and playing use no more processor than the alpha did.
 
@@ -104,7 +105,8 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Playlists with M3U import and export
 ### 5.3 Now playing
 - [x] Cover page: large cover, track details, synced lyrics, waveform
-- [ ] Mini player; full-screen lyrics
+- [x] Mini player: the player's small window
+- [ ] Full-screen lyrics
 - [ ] Read lyrics saved by foobar2000
 
 **Check:** a week as the only music player.

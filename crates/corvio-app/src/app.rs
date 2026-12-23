@@ -41,6 +41,7 @@ use crate::widgets::{self, fmt_time};
 mod by_hand;
 mod library;
 mod options;
+pub mod panes;
 mod player;
 mod screen;
 mod sing;
@@ -211,6 +212,7 @@ pub struct App {
     /// Put the cursor in the search box on the next frame.
     focus_search: bool,
     shelf: library::Shelf,
+    panes: Vec<panes::Win>,
     folders: Vec<String>,
     scan_rx: Option<Receiver<Result<ScanStats, String>>>,
     scan: Arc<ScanProgress>,
@@ -506,6 +508,7 @@ impl App {
             search: String::new(),
             focus_search: false,
             shelf: library::Shelf::new(&cc.egui_ctx),
+            panes: Vec::new(),
             folders: Vec::new(),
             scan_rx: None,
             scan: Default::default(),
@@ -552,6 +555,7 @@ impl App {
             app.set = Settings::load(st);
             app.saved = app.set.clone();
         }
+        app.panes = panes::read(&app.set.panes);
         app.devices_set = (app.set.output.clone(), app.set.mic.clone());
         app.open_output();
         {
@@ -1654,8 +1658,8 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+impl App {
+    pub fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(e) = &mut self.engine {
             e.collect_garbage();
         }

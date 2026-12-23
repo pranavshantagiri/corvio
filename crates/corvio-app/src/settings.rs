@@ -37,6 +37,8 @@ pub struct Settings {
     pub start_library: bool,
     pub reopen: bool,
     pub last_song: String,
+    /// The small windows; see `app/panes.rs`.
+    pub panes: String,
     // Sound: names of devices, empty for what Windows uses
     pub output: String,
     pub mic: String,
@@ -107,6 +109,7 @@ impl Default for Settings {
             start_library: false,
             reopen: false,
             last_song: String::new(),
+            panes: String::new(),
             output: String::new(),
             mic: String::new(),
             keys: String::new(),
@@ -172,6 +175,7 @@ impl Settings {
             ("start_library", Yes(&mut self.start_library)),
             ("reopen", Yes(&mut self.reopen)),
             ("last_song", Text(&mut self.last_song)),
+            ("panes", Text(&mut self.panes)),
             ("output_device", Text(&mut self.output)),
             ("mic_device", Text(&mut self.mic)),
             ("keys", Text(&mut self.keys)),

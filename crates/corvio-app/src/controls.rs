@@ -14,6 +14,7 @@ pub enum Icon {
     Back,
     Next,
     Close,
+    PopOut,
     Shuffle,
     Repeat,
     RepeatOne,
@@ -220,6 +221,13 @@ fn symbol(ui: &Ui, icon: Icon, c: Pos2, size: f32, ink: Color32) {
         Icon::Next => {
             p.add(tri(c.x - h * 0.15, 1.0));
             bar(c.x + h, h * 0.4);
+        }
+        Icon::PopOut => {
+            let line = Stroke::new(1.4, ink);
+            let a = Rect::from_min_size(c - Vec2::new(h * 1.1, h * 0.4), Vec2::splat(h * 1.4));
+            let b = Rect::from_min_size(c + Vec2::new(-h * 0.3, -h * 1.1), Vec2::splat(h * 1.4));
+            p.rect_stroke(a, 0.0, line, egui::StrokeKind::Middle);
+            p.rect_filled(b, 0.0, ink);
         }
         Icon::Shuffle => {
             let line = Stroke::new(1.6, ink);

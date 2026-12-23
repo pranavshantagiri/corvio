@@ -14,10 +14,11 @@ use std::time::{Duration, Instant};
 use egui::{pos2, vec2, Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::{kittest::Queryable, Harness};
 
-use crate::app::App;
+use crate::app::{panes::Pane, App};
+use crate::shared::Shared;
 
 pub struct Look<'a> {
-    pub app: Harness<'a, App>,
+    pub app: Harness<'a, Shared>,
     /// How long working out each frame took.
     frames: Vec<Duration>,
 }
@@ -66,7 +67,7 @@ impl Look<'_> {
             .build_eframe(|cc| {
                 let mut app = App::new(cc);
                 app.offline();
-                app
+                Shared::new(app)
             });
         let mut look = Self {
             app,
@@ -184,16 +185,16 @@ impl Look<'_> {
                 "open" => {
                     let mut all = songs(arg.as_ref());
                     all.truncate(40);
-                    self.app.state_mut().open_list(all, 0, true);
+                    self.app.state().app().open_list(all, 0, true);
                     for _ in 0..400 {
                         self.wait(0.05);
-                        if !self.app.state().playing.opening() {
+                        if !self.app.state().app().playing.opening() {
                             break;
                         }
                     }
                 }
                 "music" => {
-                    self.app.state_mut().add_music(arg.as_ref());
+                    self.app.state().app().add_music(arg.as_ref());
                     self.wait(1.0);
                 }
                 "double" => {
@@ -317,7 +318,7 @@ fn library_sorts_and_keeps_playlists() {
     let dir = data_dir().join("Music");
     std::fs::create_dir_all(&dir).unwrap();
     tones(&dir, &[3.0, 1.0, 2.0]);
-    look.app.state_mut().add_music(&dir);
+    look.app.state().app().add_music(&dir);
     look.click("Library");
     // egui takes two quick clicks for a double-click, wherever they are.
     look.wait(0.35);
@@ -344,6 +345,124 @@ fn library_sorts_and_keeps_playlists() {
     assert_eq!(order(&look), ["Song 0", "Song 2"]);
 }
 
+/// Draws one small window, telling it that it is where it asked to be.
+struct OnePane(App, Pane);
+
+impl eframe::App for OnePane {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.0.pane_window(ctx, self.1);
+    }
+}
+
+fn pane(size: Vec2, which: Pane, open: &[Pane]) -> Harness<'static, OnePane> {
+    if std::env::var_os("CORVIO_TEST_MIC").is_none() {
+        std::env::set_var("CORVIO_TEST_MIC", "none");
+    }
+    let open = open.to_vec();
+    // Real frame times, or two clicks are too far apart to be a double-click.
+    let b = Harness::builder().with_size(size).with_step_dt(1.0 / 60.0);
+    b.build_eframe(|cc| {
+        let mut app = App::new(cc);
+        app.offline();
+        app.open_for_test(&open);
+        OnePane(app, which)
+    })
+}
+
+/// Drag inside the window from `a`, moving by `by` on the screen.
+fn drag_pane(h: &mut Harness<'_, OnePane>, a: Pos2, by: Vec2) {
+    let which = h.state().1;
+    let from = h.state().0.pane_rect(which).min;
+    let click = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let step = |h: &mut Harness<'_, OnePane>, on_screen: Pos2, press: Option<bool>| {
+        let place = h.state().0.pane_rect(which);
+        let root = h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT);
+        root.unwrap().outer_rect = Some(place);
+        let at = on_screen - place.min.to_vec2();
+        h.input_mut().events.push(Event::PointerMoved(at));
+        if let Some(p) = press {
+            h.input_mut().events.push(click(at, p));
+        }
+        h.step();
+    };
+    let a = from + a.to_vec2();
+    step(h, a, None);
+    step(h, a, Some(true));
+    for k in 1..=10 {
+        step(h, a + by * k as f32 / 10.0, None);
+    }
+    step(h, a + by, Some(false));
+    step(h, a + by, None);
+}
+
+#[test]
+fn small_windows_snap_and_move_together() {
+    use Pane::*;
+    let all = [Song, Lyrics, Queue];
+    let grip = pos2(100.0, 12.0);
+    let mut h = pane(vec2(320.0, 446.0), Queue, &all);
+    let start = h.state().0.pane_rect(Queue);
+    // Away, and nearly back: it snaps to where it was.
+    drag_pane(&mut h, grip, vec2(120.0, 60.0));
+    let away = h.state().0.pane_rect(Queue);
+    assert_eq!(away.min, start.min + vec2(120.0, 60.0));
+    drag_pane(&mut h, grip, vec2(-114.0, -65.0));
+    assert_eq!(h.state().0.pane_rect(Queue), start);
+
+    // The player takes along what is docked to it.
+    let mut h = pane(vec2(470.0, 166.0), Song, &all);
+    let before = all.map(|p| h.state().0.pane_rect(p));
+    drag_pane(&mut h, grip, vec2(40.0, 30.0));
+    for (p, r) in all.into_iter().zip(before) {
+        assert_eq!(h.state().0.pane_rect(p), r.translate(vec2(40.0, 30.0)));
+    }
+    // Rolled up, what hangs below follows.
+    // Long enough after the last click not to count as a third one.
+    h.run_steps(40);
+    for pressed in [true, false, true, false] {
+        h.input_mut().events.push(Event::PointerButton {
+            pos: grip,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    let (song, lyrics) = (h.state().0.pane_rect(Song), h.state().0.pane_rect(Lyrics));
+    assert_eq!(song.height(), 24.0);
+    assert_eq!(lyrics.top(), song.bottom());
+}
+
+#[test]
+#[ignore = "pictures of the small windows"]
+fn look_at_panes() {
+    let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo");
+    let demo = demo.join("Corvio Demo - Line by Line.wav");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
+    for (which, size) in [
+        (Pane::Song, vec2(470.0, 166.0)),
+        (Pane::Lyrics, vec2(470.0, 260.0)),
+        (Pane::Queue, vec2(320.0, 300.0)),
+        (Pane::Eq, vec2(470.0, 156.0)),
+    ] {
+        let mut h = pane(size, which, &[]);
+        h.state_mut().0.open_list(vec![demo.clone()], 0, true);
+        for _ in 0..80 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let picture = h.render().unwrap();
+        picture
+            .save(dir.join(format!("pane_{which:?}.png")))
+            .unwrap();
+    }
+}
+
 #[test]
 fn the_queue_plays_on_by_itself() {
     use crate::playing::Press;
@@ -355,7 +474,7 @@ fn the_queue_plays_on_by_itself() {
     std::fs::write(&broken, b"nothing").unwrap();
     files.insert(1, broken);
 
-    let now = |l: &Look| l.app.state().playing.state().queue.now();
+    let now = |l: &Look| l.app.state().app().playing.state().queue.now();
     let until = |l: &mut Look, what: &str, yes: &dyn Fn(&Look) -> bool| {
         for _ in 0..200 {
             if yes(l) {
@@ -366,7 +485,7 @@ fn the_queue_plays_on_by_itself() {
         panic!("waited too long: {what}");
     };
     look.click("Player");
-    look.app.state_mut().open_list(files, 0, true);
+    look.app.state().app().open_list(files, 0, true);
     until(&mut look, "first", &|l| {
         l.shows("Song 0") && l.shows("Pause")
     });
@@ -374,17 +493,17 @@ fn the_queue_plays_on_by_itself() {
     until(&mut look, "third", &|l| {
         now(l) == Some(2) && l.shows("Pause")
     });
-    assert_eq!(look.app.state().playing.state().queue.list().len(), 3);
-    look.app.state().playing.press(Press::Previous);
+    assert_eq!(look.app.state().app().playing.state().queue.list().len(), 3);
+    look.app.state().app().playing.press(Press::Previous);
     until(&mut look, "back", &|l| now(l) == Some(1));
-    look.app.state().playing.state().queue.repeat = Repeat::One;
+    look.app.state().app().playing.state().queue.repeat = Repeat::One;
     // Longer than the song: it repeats.
     look.wait(2.0);
     assert_eq!(now(&look), Some(1));
     assert!(look.shows("Pause"));
-    look.app.state().playing.press(Press::Next);
+    look.app.state().app().playing.press(Press::Next);
     until(&mut look, "next", &|l| now(l) == Some(2));
-    look.app.state().playing.press(Press::Pause);
+    look.app.state().app().playing.press(Press::Pause);
     until(&mut look, "pause", &|l| {
         l.shows("Play") && !l.shows("Pause")
     });

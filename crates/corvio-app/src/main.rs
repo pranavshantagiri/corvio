@@ -14,7 +14,7 @@ mod playing;
 mod practice;
 mod scene;
 mod settings;
-#[cfg(test)]
+mod shared;
 mod snap;
 mod theme;
 mod visual;
@@ -43,7 +43,7 @@ fn main() -> eframe::Result<()> {
             } else {
                 app.reopen_last();
             }
-            Ok(Box::new(app))
+            Ok(Box::new(shared::Shared::new(app)))
         }),
     )
 }

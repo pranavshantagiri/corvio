@@ -4,6 +4,20 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Small windows that stick together
+
+**What:** the player, lyrics, queue and equaliser can each have a small window of their own (the button in the panel's title). They snap to each other and to the edges of the screen, roll up with a double-click on the title, change size at the corner, and come back in the same place. Moving the player takes along what is docked to it. Rolled up, it shows the time and the song. Closing a window puts the part back into the Player screen.
+
+**Why:** Phase 4.2, and a small player for Phase 5.3.
+
+**Result:** measured with real windows on a desktop that nobody sees (`tools/hidden_desktop.py`), 4 to 5 seconds at a time on a computer in use. Playing: the main window alone 14% of a core, with all four small windows 22 to 24%. With the main one minimised 19 to 30%, so the runs differ too much to say that minimising saves anything. Paused: 4%, with the small windows 14%.
+
+**Found by the tests, and fixed:** a dragged window stayed a few points behind the mouse.
+
+**Also checked there:** closing a small window as Alt+F4 does puts it away, also while the main window is minimised.
+
+**Not tested:** dragging real windows with a real mouse (Windows does not deliver made-up clicks to the hidden desktop, so dragging, snapping and rolling up are tested inside the program), two screens with different scaling.
+
 ### Library: albums, artists, playlists, sorting
 
 **What:** the library shows songs, albums (a wall of covers), artists and playlists. Columns sort with a click. An album or artist has a page of its own with Play and Shuffle. Playlists can be made from anything with a right-click, reordered by dragging, renamed, and read from and written to M3U files. The queue can be kept as a playlist.
