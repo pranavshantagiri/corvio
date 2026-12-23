@@ -4,6 +4,11 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Plan: rooms for a band, phones at the very end
+- **What:** the band phase now has rooms where each person picks a part. Harmony gets a voice line over the notes with a score for moving between them. Android and iPhone apps come after everything else, and only the final edition stays for download.
+- **Why:** asked for by the owner.
+- **Decided:** "no delay" is reached with a shared clock and orders given ahead, not by sending sound. See design 8.
+
 ### Play with the song by hand
 - **What:** on the Sing screen: drag the note board to move through the song, wheel to zoom, click a note or the new piano keys to hear it, click a word to go there (in Learn, to hear that word alone). Eight pads keep moments (keys 1 to 8, right-click clears; saved per song). A and B loop any part, and their edges can be dragged on the waveform. The header shows bars, a wave, or a record that can be turned by hand; click to change.
 - **Why:** asked for: more things to interact with.

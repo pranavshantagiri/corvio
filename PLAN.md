@@ -47,7 +47,7 @@ Phases run one after another. A phase is finished when its check passes. Design 
 ### 2.1 Clock
 - [x] Report the position being heard: subtract unplayed audio and output delay
 - [x] A headphone delay setting
-- [ ] Find that delay by tapping along to a click
+- [x] Find that delay by tapping along to a click
 ### 2.2 Measuring
 - [x] `word_check`: compare guesses with known word times
 - [x] Benchmark on 79 JamendoLyrics songs: typical error 0.23 s, held words 0.61 s
@@ -62,9 +62,9 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Find when the voice lets go of a word
 - [ ] Letting go within 0.10 s (now 0.23 s)
 - [x] Highlight sweeps for as long as the word is held
-- [ ] Long and multi-note words drawn as connected bars; gaps shown
+- [x] Long and multi-note words drawn as connected bars; gaps shown
 ### 2.5 Corrections
-- [ ] Drag a word's start or end; tap words at half speed; save both
+- [x] Drag a word's start or end; tap words at half speed; save both
 
 **Check:** typical error 0.10 s or less and 85% of words within 0.3 s on the benchmark, not only on the demo.
 
@@ -113,12 +113,16 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [ ] More lyrics sources, opt-in, after checking terms
 - [ ] Warm-up: vocal range finder that suggests a key; hold a note
 - [ ] Harmony (R11): find the key, build a part a third above or below, sing it alone and then against the lead
+- [ ] Your voice as a line over the part's notes; score each note and each move from one note to the next (how clean the slide is, and whether it lands)
 - [ ] Dub: your own words over the backing; video clips; subtitles; several voices
 
 ## Phase 7: Band (design 8, R9)
+- [ ] Rooms: one person opens a room, the others on the same Wi-Fi see it and join; no account
+- [ ] Everyone picks a part: notes for the flute, notes for the violin, lyrics for the singer
+- [ ] Parts from MusicXML and MIDI files, or the melody Corvio finds; written pitch for instruments that need it
 - [ ] Get a working musician's answers to the open questions
 - [ ] Sync protocol: leader, followers, drift correction; test on two PCs
-- [ ] Phone as remote and lyric screen
+- [ ] Phones and tablets join a room from their browser and show their part
 - [ ] Setlist, count-in, click; a harmony part per person
 
 ## Later: Crovious moving
@@ -141,3 +145,9 @@ An optional add-on, off by default. It separates a song into voice, drums, bass 
 - [ ] Volume and mute for each part while playing; save parts as WAV; never change the song file
 - [ ] Use the separated voice for cleaner karaoke, pitch and word times; measure each against the built-in way
 - [ ] Edit parts: cut, fade and move pieces, if people ask for it
+
+## The very end: phones
+Only when everything above is done.
+- [ ] Android app: the same core, with screens made for a phone
+- [ ] iPhone app
+- [ ] Keep only the final edition for download, and take the test versions away
