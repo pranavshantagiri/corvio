@@ -4,6 +4,11 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### Crovious talks to you
+- **What:** he says hey, introduces himself, greets people who come back, and chats. Most of his lines are new or rewritten.
+- **Why:** the owner found "I'm Crovious." stiff. The old lines were one-liners about himself; now he speaks to the person in front of him.
+- **Checked:** his tests, and a look at his box on the start screen.
+
 ### Two lamps per line
 - **What:** in Learn, each line shows a lamp for Timing and one for Tune, lit when passed at full speed. The panel's title counts them for the song. Lamps move with their words when the lyrics change. Lines without words are passed over and have no lamps.
 - **Why:** design 6: a line is learned when both are passed. Without the skip, Auto-next would have kept a singer on an instrumental line for nine tries.

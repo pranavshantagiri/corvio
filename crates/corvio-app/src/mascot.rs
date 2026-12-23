@@ -89,53 +89,63 @@ pub fn sit(ui: &Ui, space: Rect, picture: &TextureHandle) {
 }
 
 /// What he says the first time.
-const HELLO: &str = "I'm Crovious. Open a song or drop one here.";
+const HELLO: &str = "Hey, I'm Crovious! Got a song for me? Drop it right here.";
+
+/// How he greets someone he knows.
+const BACK: &[&str] = &[
+    "Hey, you're back! I saved your seat. I also sat in it.",
+    "Oh good, it's you. The pigeon was about to sing.",
+    "Hey hey. What are we singing today?",
+    "There you are! I've been humming the same four notes since you left.",
+    "Hi! I practised while you were out. Don't ask the neighbours.",
+    "You came back! Did you bring a song? Or bread? Either's fine.",
+    "Hey, you. Pick something loud. I'm in a mood.",
+];
 
 const LINES: &[&str] = &[
-    "Caw is a complete sentence.",
-    "The pigeon got a record deal. It's a paper plate.",
+    "Okay, hear me out. What if the whole song was caw?",
+    "Guess who got a record deal? The pigeon. It's a paper plate. He's so happy.",
     "I stole a tambourine once. Worst getaway of my life.",
-    "Swans sing once and get a whole saying.",
-    "I was in a band. We were a murder.",
-    "The band split up. I wanted bread. They also wanted the bread.",
-    "Nightingales? Overproduced.",
-    "I hold grudges and long notes. The grudges last longer.",
-    "Owls know one word and people call it wise.",
-    "I auditioned for a choir. They had windows. Had.",
-    "My agent is a seagull. He takes ninety percent. Of the chips.",
-    "I do two impressions. Crow, and crow with a cold.",
-    "I'm not a raven. Ravens have a publicist.",
-    "My left eye is a record. Side B is mostly crying.",
-    "I buried a chorus in the garden. Can't find it now.",
-    "A scarecrow is just a tough crowd.",
-    "The metronome and I aren't speaking. It keeps bringing up time.",
-    "I followed a busker for a mile. Great voice. Better sandwich.",
-    "Cuckoos get a clock. I get a man made of straw.",
-    "That shiny thing you lost? Awful. Anyway.",
-    "I don't hum. I loom.",
-    "I was the original black album.",
-    "I have perfect pitch. The songs keep missing it.",
-    "The pigeon says he's a producer now. He coos over a beat.",
-    "They asked for my range. Two gardens and a car park.",
-    "I know every word of this one. Not the order.",
-    "I'd do backing vocals, but the front is right there.",
-    "Somebody left bread on the piano. I left a review.",
+    "Want to hear my impression of a crow? Caw. Thank you, thank you.",
+    "I used to be in a band. We split up over bread. There was one bread.",
+    "I'd sing you a high note, but last time we lost a window.",
+    "I auditioned for a choir! They had lovely windows. Had.",
+    "My agent is a seagull. He takes ninety percent. Of my chips.",
+    "People keep calling me a raven. It's fine. I'm fine. I'm a crow.",
+    "See my eye? It's a record. Please don't spin it. I get dizzy.",
+    "I buried a chorus in the garden and now I can't find it. Can you hum it?",
+    "I told a scarecrow my best joke. Nothing. Not even a smile.",
+    "The metronome and I had a fight. It kept bringing up time.",
+    "I followed a busker home once. Great voice. Even better sandwich.",
+    "Hey, did you lose something shiny? No? Great. Forget I asked.",
+    "Be honest. Is it a good song, or do you just like the drums?",
+    "I know every word of this one! Just not in that order.",
+    "I can do backing vocals. I'll just be doing them in front.",
+    "Somebody left bread on the piano. Best concert I've ever been to.",
+    "I sang to an egg once. It cracked. I'm choosing to be proud.",
+    "If you forget the words, just go caw. Works for me every time.",
+    "I have a solo coming up. Nobody asked for it, but it's coming.",
+    "My voice is like honey. Bees also run when they hear it.",
+    "I tried whistling. Turns out you need lips. Nobody told me.",
+    "You sing, I'll nod. I've been told I'm a very good nodder.",
+    "I wrote you a song! It goes caw. The second verse is a surprise. It's caw.",
+    "I'm sitting on a really good joke. No, wait. That's the shelf.",
 ];
 
 const LATE: &[&str] = &[
-    "You're up. I'm up. The owl thinks this is his shift.",
-    "This hour is for crimes and ballads.",
-    "Can't sleep? I'll count worms for you. One. Gone.",
-    "Sing quietly. The pigeon next door files complaints.",
+    "Oh, you're up too? Shh. The owl thinks he's the only one.",
+    "Hey, night bird. One quiet song? Two? Okay, five.",
+    "Can't sleep? I'll count worms for you. One. Oops, ate it.",
+    "Sing softly. The pigeon next door goes to bed at six.",
 ];
 
 const POKED: &[&str] = &[
-    "Mind the feathers.",
-    "I felt that. It's been written down.",
-    "There's a list. You're on it twice.",
-    "I know where you keep your snacks.",
-    "Fine. Caw. Happy?",
-    "The list is now a book.",
+    "Hey! Mind the feathers.",
+    "Hehe. Okay. That tickles.",
+    "Are you petting me or pressing me?",
+    "Again? You know I'm not a button, right?",
+    "Fine, I'm a button. Caw. Happy?",
+    "I'm telling the pigeon about this.",
 ];
 
 /// His lines, in a different order every time the app starts.
@@ -168,6 +178,7 @@ impl Talk {
         match self.turn {
             0 if self.first => HELLO,
             0 if self.late => pick(LATE, 0),
+            0 => pick(BACK, 0),
             // Every fourth poke he notices, and it builds up.
             n if n % 4 == 3 => POKED[(n / 4) % POKED.len()],
             // 5 shares no factor with the number of lines, so all of them
@@ -212,6 +223,6 @@ mod tests {
         seen.dedup();
         assert!(seen.len() >= LINES.len() - 4, "{}", seen.len());
         assert!(LATE.contains(&Talk::new(3, false, 2).line()));
-        assert!(LINES.contains(&Talk::new(3, false, 14).line()));
+        assert!(BACK.contains(&Talk::new(3, false, 14).line()));
     }
 }
