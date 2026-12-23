@@ -267,6 +267,14 @@ pub struct App {
 /// everything is kept there, so the app runs from a USB stick or any folder
 /// without touching the user profile.
 fn data_dir() -> PathBuf {
+    #[cfg(test)]
+    return crate::look::data_dir();
+    #[cfg(not(test))]
+    own_data_dir()
+}
+
+#[cfg_attr(test, allow(dead_code))]
+fn own_data_dir() -> PathBuf {
     if let Some(dir) = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf))

@@ -7,6 +7,8 @@ mod fonts;
 #[cfg(windows)]
 mod install;
 mod keys;
+#[cfg(test)]
+mod look;
 mod mascot;
 mod practice;
 mod scene;

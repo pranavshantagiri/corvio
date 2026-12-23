@@ -4,6 +4,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 23 December 2026
 
+### The app can be tested without a window
+
+**What:** `look.rs` runs the whole app in memory: it clicks, drags, types, takes pictures and times each frame. A new test opens every screen. Test runs get an empty library of their own.
+
+**Why:** test windows kept opening over the owner's work, and clicks missed when a window was covered.
+
+**Result:** a run takes 3 seconds instead of about 20, and nothing appears on the screen. Working out a frame of the empty library takes 0.42 ms. Uses `egui_kittest` (MIT or Apache), in tests only, so it is not in the program.
+
+**Not covered:** real windows (moving, snapping, minimising), the file dialog, sound.
+
 ### Lesson packs planned
 
 **What:** a plan for free courses that anyone can write, for each instrument, shared through a public collection (PLAN.md, design 9).
