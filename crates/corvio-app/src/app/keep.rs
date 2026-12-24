@@ -2,6 +2,7 @@
 //! what cannot be written stays in memory and is tried again.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{RecvTimeoutError, Sender};
 use std::time::Instant;
 
@@ -21,6 +22,7 @@ struct Save {
     gone: Vec<String>,
     /// Not in the last save: new, or put back.
     back: Vec<String>,
+    cuts: Vec<PathBuf>,
 }
 
 enum Job {
@@ -57,6 +59,8 @@ pub(super) struct Keep {
     state: State,
     /// What was last sent to be saved.
     sent: Vec<Kept>,
+    /// Files written while singing. Not needed once the voices are saved.
+    pub(super) cuts: Vec<PathBuf>,
     changed: Option<Instant>,
 }
 
@@ -110,6 +114,7 @@ impl Keeper {
                         if let Some(old) = w.left.remove(&song) {
                             save.gone.extend(old.gone);
                             save.back.extend(old.back);
+                            save.cuts.extend(old.cuts);
                         }
                         w.left.insert(song, save);
                         tell(Reply::Unkept(w.save_all().err()));
@@ -169,6 +174,9 @@ impl Worker {
         let mut back = s.back.clone();
         back.retain(|b| rows.iter().any(|r| r.file == *b));
         self.store.set_voices(song, &rows, &gone, &back)?;
+        for c in &s.cuts {
+            keep::remove(c);
+        }
         self.left.remove(&song);
         Ok(())
     }
@@ -187,6 +195,11 @@ impl Worker {
             }
         };
         let (mut voices, mut trouble) = (Vec::new(), None);
+        let found = self.find_cut(song, &rows);
+        if !found.is_empty() {
+            trouble = Some("A recording that was cut off is back".into());
+        }
+        let rows = rows.into_iter().chain(found);
         for k in rows {
             let path = self.dir.join(&k.file);
             match keep::read(&path) {
@@ -196,6 +209,58 @@ impl Worker {
             }
         }
         (voices, trouble)
+    }
+}
+
+impl Worker {
+    /// Recordings of this song that a crash cut off, saved like the others.
+    fn find_cut(&self, song: SongId, rows: &[Kept]) -> Vec<Kept> {
+        let mut found: Vec<Kept> = Vec::new();
+        let files = std::fs::read_dir(&self.dir).into_iter().flatten().flatten();
+        for path in files.map(|f| f.path()) {
+            if path.extension().is_none_or(|e| e != "cut") {
+                continue;
+            }
+            // One that cannot be opened is being recorded by another Corvio.
+            let Ok((c, voice)) = keep::read_cut(&path) else {
+                continue;
+            };
+            let secs = voice.len() as f64 / c.sr as f64 - c.shift;
+            if c.song != song {
+                continue;
+            }
+            if secs < 1.0 {
+                keep::remove(&path);
+                continue;
+            }
+            // All voices of a song have one speed and key. Otherwise it waits
+            // until the others are gone.
+            let first = rows.first().or(found.first());
+            if first.is_some_and(|k| (k.speed, k.key) != (c.speed, c.key)) {
+                continue;
+            }
+            let k = Kept {
+                file: keep::new_file(),
+                start: c.start,
+                end: c.start + secs * c.speed,
+                speed: c.speed,
+                key: c.key,
+                shift: c.shift,
+                delay: c.delay,
+                part: c.part,
+                name: "Cut off".into(),
+                volume: 1.0,
+                mute: false,
+            };
+            let all: Vec<Kept> = rows.iter().chain(&found).chain([&k]).cloned().collect();
+            let saved = keep::write(&self.dir.join(&k.file), &voice, c.sr)
+                .and_then(|()| self.store.set_voices(song, &all, &[], &[]));
+            if saved.is_ok() {
+                keep::remove(&path);
+                found.push(k);
+            }
+        }
+        found
     }
 }
 
@@ -253,6 +318,42 @@ fn finished((k, (voice, voice_sr)): (Kept, Sound)) -> Finished {
 }
 
 impl App {
+    /// Have the microphone taken in, and written to the disk as it comes.
+    pub(super) fn start_tape(
+        &mut self,
+        mic: &mut Recorder,
+        start: f64,
+        speed: f64,
+        key: i32,
+    ) -> (Option<PathBuf>, Arc<AtomicU64>) {
+        let shift = Arc::new(AtomicU64::new(0f64.to_bits()));
+        let id = self.song.as_ref().and_then(|s| s.id);
+        let fixed = sing::MIC_DELAY + self.set.voice_delay;
+        let mut file = id.filter(|_| self.store.is_some()).and_then(|song| {
+            let c = keep::Cut {
+                song,
+                sr: mic.sample_rate(),
+                key,
+                part: self.part,
+                start,
+                speed,
+                delay: self.set.voice_delay,
+                shift: fixed,
+            };
+            // Without it, singing goes on; it is only less safe.
+            keep::CutFile::create(&data_dir().join("Voices"), &c).ok()
+        });
+        let path = file.as_ref().map(|f| f.path.clone());
+        let lead = shift.clone();
+        mic.start_tape(move |x| {
+            let shift = f64::from_bits(lead.load(Relaxed)) + fixed;
+            if file.as_mut().is_some_and(|f| f.push(x, shift).is_err()) {
+                file = None;
+            }
+        });
+        (path, shift)
+    }
+
     fn keeper(&mut self) -> Option<&Keeper> {
         self.store.as_ref()?;
         if self.keeper.is_none() {
@@ -357,11 +458,16 @@ impl App {
         let sound = |f: &Finished| (f.take.voice.clone(), f.take.voice_sr);
         let sounds: Vec<Sound> = self.voices.all.iter().map(sound).collect();
         let voices = now.iter().cloned().zip(sounds).collect();
+        let cuts = self.voices.keep.cuts.clone();
+        let save = Save {
+            voices,
+            gone,
+            back,
+            cuts,
+        };
         let Some(k) = self.keeper() else { return };
-        if k.tx
-            .send(Job::Save(id, Save { voices, gone, back }))
-            .is_ok()
-        {
+        if k.tx.send(Job::Save(id, save)).is_ok() {
+            self.voices.keep.cuts.clear();
             self.voices.keep.sent = now;
             self.voices.keep.changed = None;
         } else {
@@ -565,10 +671,18 @@ mod tests {
             mute: false,
         };
         let voices = vec![(k.clone(), (Arc::new(vec![0.1; 100]), 8000))];
-        let (gone, back) = (Vec::new(), Vec::new());
+        let (gone, back, cuts) = Default::default();
         keeper
             .tx
-            .send(Job::Save(id, Save { voices, gone, back }))
+            .send(Job::Save(
+                id,
+                Save {
+                    voices,
+                    gone,
+                    back,
+                    cuts,
+                },
+            ))
             .unwrap();
         let flush = || {
             let (tx, rx) = channel();
@@ -580,5 +694,48 @@ mod tests {
         std::fs::remove_file(&place).unwrap();
         assert_eq!(flush(), Ok(()));
         assert_eq!(st.voices(id).unwrap(), [k]);
+    }
+
+    #[test]
+    fn a_crash_while_singing_loses_little() {
+        let dir = data_dir().join("Crash");
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("cut.db")).unwrap();
+        let id = store
+            .identify_song(&[7; 300], "T", "A", "t.wav", 60.0)
+            .unwrap();
+        let c = keep::Cut {
+            song: id,
+            sr: 8000,
+            key: 1,
+            part: Default::default(),
+            start: 10.0,
+            speed: 0.5,
+            delay: 0.0,
+            shift: 0.5,
+        };
+        // Four seconds, two, and one of another song.
+        for (secs, song) in [(4, id), (1, id), (4, id + 1)] {
+            let mut f = keep::CutFile::create(&dir, &keep::Cut { song, ..c }).unwrap();
+            (0..secs * 2).for_each(|_| f.push(&[0.3; 4000], 0.5).unwrap());
+            f.push(&[0.3; 10_000], 0.5).unwrap();
+        }
+        let left = HashMap::new();
+        let mut w = Worker {
+            store,
+            dir: dir.clone(),
+            left,
+        };
+        let (voices, told) = w.load(id);
+        assert!(told.is_some());
+        assert_eq!(voices.len(), 2);
+        let ends: Vec<f64> = voices.iter().map(|v| v.0.end).collect();
+        assert!(ends.iter().all(|e| (10.5..13.0).contains(e)), "{ends:?}");
+        // Found once, then kept like any other.
+        let (again, told) = w.load(id);
+        assert!(told.is_none() && again.len() == 2);
+        let left = std::fs::read_dir(&dir).unwrap().flatten();
+        let cut = |f: &std::fs::DirEntry| f.path().extension().is_some_and(|e| e == "cut");
+        assert_eq!(left.filter(cut).count(), 1, "the other song's");
     }
 }

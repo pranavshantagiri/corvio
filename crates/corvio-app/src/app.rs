@@ -798,6 +798,7 @@ impl App {
         self.set.last_song = r.path.to_string_lossy().into_owned();
         let sample_rate = r.track.original.sample_rate;
         // It may have begun by itself.
+        self.cut_singing();
         self.leave_song();
         self.send(Command::SetSpeed(self.speed));
         self.send(Command::SetPitch(self.pitch as f64));

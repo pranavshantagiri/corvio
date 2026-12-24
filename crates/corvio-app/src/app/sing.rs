@@ -2,6 +2,8 @@
 //!
 //! One rule runs through it: yellow is the song, teal is you.
 
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
 use super::*;
 use corvio_core::practice::harmony::{self, Part};
 use corvio_core::practice::keep;
@@ -52,6 +54,9 @@ pub(super) struct Singing {
     pub(super) started: std::time::Instant,
     /// Seconds recorded minus seconds played, sampled every frame.
     pub(super) lead: Vec<f64>,
+    /// The file it goes to meanwhile, and the delay to note in it.
+    pub(super) cut: Option<PathBuf>,
+    pub(super) shift: Arc<AtomicU64>,
     pub(super) seen: u64,
     pub(super) heard: bool,
     /// Scores of the lines sung so far, and how many lines are over.
@@ -67,6 +72,17 @@ pub(super) struct Retake {
     line: usize,
     from: f64,
     to: Option<f64>,
+}
+
+/// Deletes the file, unless it was taken out.
+struct Discard(Option<PathBuf>);
+
+impl Drop for Discard {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            std::thread::spawn(move || keep::remove(&p));
+        }
+    }
 }
 
 pub(super) struct Finished {
@@ -277,7 +293,7 @@ impl App {
         let fixed = self.voices.pace();
         let fixed = fixed.filter(|_| add || self.voices.all.len() > 1);
         let (speed, key) = fixed.unwrap_or((self.speed, self.pitch));
-        if self.record(from.max(0.0), duration, speed) {
+        if self.record(from.max(0.0), duration, speed, key) {
             self.send(Command::SetPitch(key as f64));
             if let Some(s) = &mut self.singing {
                 (s.key, s.add) = (key, add);
@@ -340,7 +356,7 @@ impl App {
         let Some((speed, key)) = self.voices.pace() else {
             return;
         };
-        if self.record(start, end, speed) {
+        if self.record(start, end, speed, key) {
             self.send(Command::SetPitch(key as f64));
             if let Some(s) = &mut self.singing {
                 s.key = key;
@@ -367,7 +383,7 @@ impl App {
     }
 
     /// Record from `start` to `end`. False if there is nothing to do it with.
-    fn record(&mut self, start: f64, end: f64, speed: f64) -> bool {
+    fn record(&mut self, start: f64, end: f64, speed: f64, key: i32) -> bool {
         if self.playing.opening() {
             self.status = "Another song is being opened".into();
             return false;
@@ -394,6 +410,7 @@ impl App {
         mic.cue(start);
         self.send(Command::SetSpeed(speed));
         self.send(Command::PlayRegion(region));
+        let (cut, shift) = self.start_tape(&mut mic, start, speed, key);
         self.singing = Some(Singing {
             live: LivePitch::new(mic.sample_rate()),
             mic,
@@ -406,6 +423,8 @@ impl App {
             add: false,
             started: std::time::Instant::now(),
             lead: Vec::new(),
+            cut,
+            shift,
             seen,
             heard: false,
             scores: Vec::new(),
@@ -435,7 +454,9 @@ impl App {
                         s.trace.push((pos - 0.05 * s.speed, p));
                     }
                     let recorded = s.rec.len() as f64 / s.mic.sample_rate() as f64;
-                    s.lead.push(recorded - (pos - s.start) / s.speed);
+                    let lead = recorded - (pos - s.start) / s.speed;
+                    s.lead.push(lead);
+                    s.shift.store(lead.to_bits(), Relaxed);
                 }
                 e.status().segments_finished() > s.seen
             }
@@ -488,15 +509,23 @@ impl App {
     }
 
     pub(super) fn stop_singing(&mut self) {
+        let end = self.position_secs();
+        self.stop_singing_at(end);
+    }
+
+    /// The engine has gone to another song: end where this one had come.
+    pub(super) fn cut_singing(&mut self) {
+        if let Some(at) = self.singing.as_ref().map(|s| s.at) {
+            self.stop_singing_at(at);
+        }
+    }
+
+    fn stop_singing_at(&mut self, end: f64) {
         let Some(mut s) = self.singing.take() else {
             return;
         };
-        let now = self.position_secs();
-        let end = if (s.at..s.at + 2.0).contains(&now) {
-            now
-        } else {
-            s.at
-        };
+        s.mic.stop_tape(&mut s.rec);
+        let mut cut = Discard(s.cut.take());
         self.send(Command::Pause);
         self.send(Command::SetRegion(None));
         s.lead.sort_by(f64::total_cmp);
@@ -520,6 +549,7 @@ impl App {
                 return;
             }
             self.voices.touched();
+            self.voices.keep.cuts.extend(cut.0.take());
             if let Some(f) = self.voices.get_mut() {
                 let new = Take {
                     voice: Arc::new(s.rec),
@@ -570,6 +600,7 @@ impl App {
             before: None,
         };
         self.voices.put(new, s.add);
+        self.voices.keep.cuts.extend(cut.0.take());
         self.analyse_take();
         self.status = "Take finished".into();
     }

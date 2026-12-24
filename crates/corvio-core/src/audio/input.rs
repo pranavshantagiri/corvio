@@ -1,7 +1,8 @@
 //! Microphone capture.
 //!
 //! The input callback down-mixes to mono and pushes into a lock-free ring
-//! buffer; the practice controller drains it on the UI thread. Like the output
+//! buffer; the practice controller drains it on the UI thread, or a [`Tape`]
+//! does on its own. Like the output
 //! engine, the callback never locks or allocates.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -11,9 +12,13 @@ use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 
+use super::tape::Tape;
+
 pub struct Recorder {
     _stream: Option<cpal::Stream>,
-    rx: rtrb::Consumer<f32>,
+    /// Empty while the tape has it.
+    rx: Option<rtrb::Consumer<f32>>,
+    tape: Option<Tape>,
     sample_rate: u32,
     level: Arc<AtomicU32>,
     /// Tells a stand-in microphone to start again, and from which second.
@@ -44,7 +49,8 @@ impl Recorder {
         stream.play()?;
         Ok(Self {
             _stream: Some(stream),
-            rx,
+            rx: Some(rx),
+            tape: None,
             sample_rate,
             level,
             cleared: Default::default(),
@@ -85,7 +91,8 @@ impl Recorder {
         });
         Self {
             _stream: None,
-            rx,
+            rx: Some(rx),
+            tape: None,
             sample_rate,
             level,
             cleared,
@@ -104,11 +111,11 @@ impl Recorder {
 
     /// Move all captured samples into `out`.
     pub fn drain(&mut self, out: &mut Vec<f32>) {
-        let n = self.rx.slots();
-        if n == 0 {
-            return;
+        if let Some(t) = &self.tape {
+            return t.take(out);
         }
-        if let Ok(chunk) = self.rx.read_chunk(n) {
+        let Some(rx) = &mut self.rx else { return };
+        if let Ok(chunk) = rx.read_chunk(rx.slots()) {
             let (a, b) = chunk.as_slices();
             out.extend_from_slice(a);
             out.extend_from_slice(b);
@@ -131,11 +138,27 @@ impl Recorder {
         }
     }
 
+    /// From now on take the microphone in on another thread, whether anyone
+    /// [`drain`](Self::drain)s or not. `keep` gets every sample too.
+    pub fn start_tape(&mut self, keep: impl FnMut(&[f32]) + Send + 'static) {
+        if let Some(rx) = self.rx.take() {
+            self.tape = Some(Tape::start(rx, keep));
+        }
+    }
+
+    /// End that, and move what is left into `out`.
+    pub fn stop_tape(&mut self, out: &mut Vec<f32>) {
+        if let Some(t) = self.tape.take() {
+            self.rx = t.end(out);
+        }
+    }
+
     /// Discard anything captured so far.
     pub fn clear(&mut self) {
         self.cleared.fetch_add(1, Ordering::Relaxed);
-        let n = self.rx.slots();
-        if let Ok(chunk) = self.rx.read_chunk(n) {
+        self.stop_tape(&mut Vec::new());
+        let Some(rx) = &mut self.rx else { return };
+        if let Ok(chunk) = rx.read_chunk(rx.slots()) {
             chunk.commit_all();
         }
     }

@@ -10,6 +10,7 @@ clicks don't arrive: Windows knows that the real mouse is elsewhere. Steps:
     cost:4                      processor time over so many seconds
     minimise:Corvio             the window with exactly this title
     close:Corvio Queue          the same, as Alt+F4 does
+    crash                       end it without warning and start it again
     set:name=value              a setting, before the program starts
     block:Voices                a file in place of this data folder, so it cannot be written
 """
@@ -79,9 +80,13 @@ def main():
     start, info = Startup(), Info()
     start.cb, start.desktop = c.sizeof(start), name
     line = subprocess.list2cmdline([os.path.join(home, os.path.basename(exe))] + song)
-    ok = kernel.CreateProcessW(None, c.create_unicode_buffer(line), None, None, False,
-                               0x08000000, None, home, c.byref(start), c.byref(info))
-    assert ok, c.get_last_error()
+
+    def launch():
+        ok = kernel.CreateProcessW(None, c.create_unicode_buffer(line), None, None, False,
+                                   0x08000000, None, home, c.byref(start), c.byref(info))
+        assert ok, c.get_last_error()
+
+    launch()
     assert user.SetThreadDesktop(desk), c.get_last_error()
     try:
         end = time.time() + 30
@@ -105,6 +110,15 @@ def main():
                 user.PostMessageW(next(x[1] for x in windows(desk) if x[0] == arg), 0x10, 0, 0)
             elif what == "minimise":
                 user.ShowWindow(next(x[1] for x in windows(desk) if x[0] == arg), 6)
+            elif what == "crash":
+                kernel.TerminateProcess(info.process, 1)
+                kernel.WaitForSingleObject(info.process, 5000)
+                folder = os.path.join(home, "CorvioData", "Voices")
+                print("after the crash:", *(f"{f[-4:]} {os.path.getsize(os.path.join(folder, f))}" for f in os.listdir(folder)))
+                launch()
+                end = time.time() + 30
+                while not windows(desk) and time.time() < end:
+                    time.sleep(0.2)
             elif what == "cost":
                 a, t = used(info.process), time.time()
                 time.sleep(float(arg))
@@ -125,6 +139,9 @@ def main():
                 print("voice", *row[1:], size, "bytes")
         except sqlite3.Error as e:
             print("settings:", e)
+        voices = os.path.join(home, "CorvioData", "Voices")
+        if os.path.isdir(voices):
+            print(*(f"{f[-4:]} {os.path.getsize(os.path.join(voices, f))}" for f in os.listdir(voices)))
         shutil.rmtree(home, ignore_errors=True)
 
 

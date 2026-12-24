@@ -4,6 +4,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Recordings survive a crash and a minimised window
+
+**What:** the microphone is now taken in by a thread of its own (`audio/tape.rs`), which also writes the recording to a `.cut` file in the Voices folder about four times a second. When the finished voice is saved, that file is deleted. One that is still there when the song is opened was cut off by a crash: it comes back as a voice named "Cut off".
+
+**Why:** until now a crash lost the whole recording. And the window took in the microphone, from a buffer of 60 seconds, so a longer recording with the window minimised could lose its end.
+
+**Checked:** core tests (114) and app tests (34), with new ones for the thread, the file and finding it again. The real program on a hidden desktop, with a sound file as the microphone: ended without warning 10 s into a recording and started again, 9.9 s came back; minimised for 90 s while recording, all 93 s were kept.
+
+**Failed on the way:** a test could not open a file it had just written, as another program held it for a moment (probably the virus scanner; not confirmed). Opening, renaming and deleting are now tried for half a second.
+
+**Not tested:** a real microphone, a power cut, a full disk. A recording at another speed or key than the kept voices of the song stays in its file until those are gone, and nothing on the screen says so yet.
+
 ### Recordings: more ways to lose one, closed
 
 **What was possible, and now is not:**
