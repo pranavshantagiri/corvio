@@ -11,6 +11,7 @@ clicks don't arrive: Windows knows that the real mouse is elsewhere. Steps:
     minimise:Corvio             the window with exactly this title
     close:Corvio Queue          the same, as Alt+F4 does
     set:name=value              a setting, before the program starts
+    block:Voices                a file in place of this data folder, so it cannot be written
 """
 import ctypes as c, os, shutil, sqlite3, subprocess, sys, tempfile, time
 from ctypes import wintypes as w
@@ -63,6 +64,9 @@ def main():
     shutil.copy(exe, home)
     os.makedirs(os.path.join(home, "CorvioData"))
     sets = [s[4:].split("=", 1) for s in steps if s.startswith("set:")]
+    for s in steps:
+        if s.startswith("block:"):
+            open(os.path.join(home, "CorvioData", s[6:]), "w").close()
     db = sqlite3.connect(os.path.join(home, "CorvioData", "corvio.db"))
     db.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     db.executemany("INSERT INTO settings VALUES (?, ?)", sets + [["auto_lyrics_online", "0"]])
@@ -116,6 +120,9 @@ def main():
         try:
             for row in sqlite3.connect(db).execute("SELECT key, value FROM settings WHERE key IN ('panes', 'last_song')"):
                 print(*row)
+            for row in sqlite3.connect(db).execute("SELECT file, name, start, stop FROM voices"):
+                size = os.path.getsize(os.path.join(home, "CorvioData", "Voices", row[0]))
+                print("voice", *row[1:], size, "bytes")
         except sqlite3.Error as e:
             print("settings:", e)
         shutil.rmtree(home, ignore_errors=True)

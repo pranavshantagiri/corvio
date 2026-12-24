@@ -19,18 +19,22 @@ type Sound = (Arc<Vec<f32>>, u32);
 struct Save {
     voices: Vec<(Kept, Sound)>,
     gone: Vec<String>,
+    /// Not in the last save: new, or put back.
+    back: Vec<String>,
 }
 
 enum Job {
     Save(SongId, Save),
     Load(SongId),
-    /// Answer once everything before this is done.
-    Flush(Sender<()>),
+    /// Answer once everything before this is done, or why it is not.
+    Flush(Sender<Result<(), String>>),
 }
 
 enum Reply {
     Loaded(SongId, Vec<(Kept, Sound)>),
     Trouble(String),
+    /// Something could not be saved, or now it is.
+    Unkept(Option<String>),
 }
 
 pub(super) struct Keeper {
@@ -56,19 +60,37 @@ pub(super) struct Keep {
     changed: Option<Instant>,
 }
 
+/// Corvio is to close, but first the recordings go to the disk.
+#[derive(Default)]
+pub(super) enum Closing {
+    #[default]
+    No,
+    Saving(Receiver<Result<(), String>>),
+    /// They could not be saved. Ask.
+    Failed(String),
+    Now,
+}
+
 impl Keeper {
     fn new(db: PathBuf, dir: PathBuf, ctx: egui::Context) -> Self {
         let (tx, jobs) = channel();
         let (reply, rx) = channel();
         std::thread::spawn(move || {
-            let store = Store::open(&db);
-            let store = match store {
-                Ok(s) => s,
-                Err(e) => {
-                    let _ = reply.send(Reply::Trouble(format!("Recordings are not kept: {e}")));
-                    return;
+            let store = loop {
+                match Store::open(&db) {
+                    Ok(s) => break s,
+                    Err(e) => {
+                        // Jobs wait in the channel meanwhile.
+                        let why = format!("The library cannot be opened: {e}");
+                        if reply.send(Reply::Unkept(Some(why))).is_err() {
+                            return;
+                        }
+                        ctx.request_repaint();
+                        std::thread::sleep(Duration::from_secs(5));
+                    }
                 }
             };
+            let _ = reply.send(Reply::Unkept(None));
             clean(&store, &dir);
             let mut w = Worker {
                 store,
@@ -87,13 +109,10 @@ impl Keeper {
                         // it wanted taken away.
                         if let Some(old) = w.left.remove(&song) {
                             save.gone.extend(old.gone);
+                            save.back.extend(old.back);
                         }
                         w.left.insert(song, save);
-                        if let Err(e) = w.save(song) {
-                            tell(Reply::Trouble(format!(
-                                "Could not keep the recording, trying again: {e:#}"
-                            )));
-                        }
+                        tell(Reply::Unkept(w.save_all().err()));
                     }
                     Ok(Job::Load(song)) => {
                         let (voices, trouble) = w.load(song);
@@ -101,13 +120,12 @@ impl Keeper {
                         trouble.into_iter().for_each(|t| tell(Reply::Trouble(t)));
                     }
                     Ok(Job::Flush(done)) => {
-                        let _ = done.send(());
+                        let _ = done.send(w.save_all());
+                        ctx.request_repaint();
                     }
                     Err(RecvTimeoutError::Timeout) => {
-                        for song in w.left.keys().copied().collect::<Vec<_>>() {
-                            if w.save(song).is_ok() {
-                                tell(Reply::Trouble("The recording is kept now".into()));
-                            }
+                        if !w.left.is_empty() {
+                            tell(Reply::Unkept(w.save_all().err()));
                         }
                     }
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -126,6 +144,17 @@ struct Worker {
 }
 
 impl Worker {
+    /// Save what is left. The error is that of the last that failed.
+    fn save_all(&mut self) -> Result<(), String> {
+        let mut all = Ok(());
+        for song in self.left.keys().copied().collect::<Vec<_>>() {
+            if let Err(e) = self.save(song) {
+                all = Err(format!("{e:#}"));
+            }
+        }
+        all
+    }
+
     fn save(&mut self, song: SongId) -> Result<()> {
         let Some(s) = self.left.get(&song) else {
             return Ok(());
@@ -137,7 +166,9 @@ impl Worker {
         let rows: Vec<Kept> = s.voices.iter().map(|v| v.0.clone()).collect();
         let mut gone = s.gone.clone();
         gone.retain(|g| rows.iter().all(|r| r.file != *g));
-        self.store.set_voices(song, &rows, &gone)?;
+        let mut back = s.back.clone();
+        back.retain(|b| rows.iter().any(|r| r.file == *b));
+        self.store.set_voices(song, &rows, &gone, &back)?;
         self.left.remove(&song);
         Ok(())
     }
@@ -268,8 +299,10 @@ impl App {
         }
     }
 
-    /// Before recording: the voices there are decide speed and key.
-    pub(super) fn wait_for_voices(&mut self) {
+    /// Before recording: the voices there are decide speed and key. True if
+    /// that brought some in.
+    pub(super) fn wait_for_voices(&mut self) -> bool {
+        let none = self.voices.all.is_empty();
         self.read_voices();
         let until = Instant::now() + Duration::from_secs(5);
         while self.voices.keep.state == State::Reading {
@@ -283,11 +316,13 @@ impl App {
                 }
             }
         }
+        none && !self.voices.all.is_empty()
     }
 
     fn take_in_reply(&mut self, r: Reply) {
         match r {
             Reply::Trouble(t) => self.status = t,
+            Reply::Unkept(why) => self.unkept = why,
             Reply::Loaded(id, voices) => {
                 let open = self.song.as_ref().and_then(|s| s.id) == Some(id);
                 if !open || self.voices.keep.state != State::Reading {
@@ -313,30 +348,125 @@ impl App {
         if now == self.voices.keep.sent {
             return;
         }
-        let sent = std::mem::replace(&mut self.voices.keep.sent, now.clone());
-        self.voices.keep.changed = None;
-        let gone = sent.into_iter().map(|k| k.file);
-        let gone = gone.filter(|f| now.iter().all(|k| k.file != *f)).collect();
+        let sent = &self.voices.keep.sent;
+        let missing = |from: &[Kept], of: &[Kept]| -> Vec<String> {
+            let files = from.iter().map(|k| k.file.clone());
+            files.filter(|f| of.iter().all(|k| k.file != *f)).collect()
+        };
+        let (gone, back) = (missing(sent, &now), missing(&now, sent));
         let sound = |f: &Finished| (f.take.voice.clone(), f.take.voice_sr);
         let sounds: Vec<Sound> = self.voices.all.iter().map(sound).collect();
-        let voices = now.into_iter().zip(sounds).collect();
-        if let Some(k) = self.keeper() {
-            if k.tx.send(Job::Save(id, Save { voices, gone })).is_err() {
-                self.status = "Recordings are not kept: the library cannot be opened".into();
+        let voices = now.iter().cloned().zip(sounds).collect();
+        let Some(k) = self.keeper() else { return };
+        if k.tx
+            .send(Job::Save(id, Save { voices, gone, back }))
+            .is_ok()
+        {
+            self.voices.keep.sent = now;
+            self.voices.keep.changed = None;
+        } else {
+            // Begin another one.
+            self.keeper = None;
+        }
+    }
+
+    /// Why the voices of this song are not on the disk.
+    pub(super) fn not_kept(&self) -> Option<String> {
+        if self.voices.all.is_empty() {
+            return None;
+        }
+        let id = self.song.as_ref().and_then(|s| s.id);
+        match (&self.store, id) {
+            (None, _) => Some("The library cannot be opened".into()),
+            (_, None) => Some("The song is not in the library".into()),
+            _ => self.unkept.clone(),
+        }
+    }
+
+    /// The window is to close: keep what is being sung, and see that all is
+    /// on the disk first.
+    pub(super) fn close_when_kept(&mut self, ctx: &egui::Context) {
+        let asked = ctx.input(|i| i.viewport().close_requested());
+        if asked && matches!(self.closing, Closing::No | Closing::Failed(_)) {
+            self.save_dub();
+            self.stop_singing();
+            self.keep_voices();
+            self.closing = match (self.not_kept(), &self.keeper) {
+                (Some(why), None) => Closing::Failed(why),
+                (_, None) => Closing::Now,
+                (_, Some(k)) => {
+                    let (tx, rx) = channel();
+                    let _ = k.tx.send(Job::Flush(tx));
+                    // Mostly it is done at once. A window that is minimised may
+                    // not be drawn again, so it is worth a short wait.
+                    match rx.recv_timeout(Duration::from_secs(2)) {
+                        Ok(done) => self.closed(done),
+                        Err(RecvTimeoutError::Timeout) => Closing::Saving(rx),
+                        Err(_) => Closing::Failed("The recordings cannot be saved".into()),
+                    }
+                }
+            };
+            if !matches!(self.closing, Closing::Now) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+        } else if asked && matches!(self.closing, Closing::Saving(_)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        if let Closing::Saving(rx) = &self.closing {
+            if let Ok(done) = rx.try_recv() {
+                self.closing = self.closed(done);
+                if matches!(self.closing, Closing::Now) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
         }
     }
 
-    /// Corvio is about to close: keep what is being sung, and wait until all
-    /// is on the disk.
-    pub(super) fn keep_before_closing(&mut self) {
-        self.stop_singing();
-        self.keep_voices();
-        if let Some(k) = &self.keeper {
-            let (tx, rx) = channel();
-            if k.tx.send(Job::Flush(tx)).is_ok() {
-                let _ = rx.recv_timeout(Duration::from_secs(20));
-            }
+    fn closed(&self, done: Result<(), String>) -> Closing {
+        match done.err().or_else(|| self.not_kept_here()) {
+            Some(why) => Closing::Failed(why),
+            None => Closing::Now,
+        }
+    }
+
+    /// Voices without a place in the library, whatever the keeper says.
+    fn not_kept_here(&self) -> Option<String> {
+        let id = self.song.as_ref().and_then(|s| s.id);
+        self.not_kept()
+            .filter(|_| self.store.is_none() || id.is_none())
+    }
+
+    /// While closing: what is going on, or the question.
+    pub(super) fn closing_window(&mut self, ctx: &egui::Context) {
+        let failed = match &self.closing {
+            Closing::Saving(_) => None,
+            Closing::Failed(why) => Some(why.clone()),
+            _ => return,
+        };
+        let (mut stay, mut go) = (false, false);
+        egui::Window::new("Recordings")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| match failed {
+                None => {
+                    ui.label("Saving");
+                }
+                Some(why) => {
+                    ui.label(format!("Not saved. {why}"));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        stay = ui.key("Back").clicked();
+                        go = ui.key("Close without saving").clicked();
+                    });
+                }
+            });
+        if stay {
+            self.closing = Closing::No;
+        }
+        if go {
+            self.closing = Closing::Now;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 }
@@ -375,7 +505,11 @@ mod tests {
             app.keep_voices();
             app.voices.delete(1);
             app.voices.all[1].name = "Last".into();
-            app.keep_before_closing();
+            app.keep_voices();
+            let (tx, rx) = channel();
+            let k = app.keeper.as_ref().unwrap();
+            k.tx.send(Job::Flush(tx)).unwrap();
+            rx.recv().unwrap().unwrap();
         }
         // Listening does not read them; Karaoke does.
         let mut look = Look::new();
@@ -403,5 +537,48 @@ mod tests {
             .unwrap()
             .count();
         assert_eq!(files, 3);
+    }
+    #[test]
+    fn what_cannot_be_written_is_tried_again() {
+        let dir = data_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("keep.db");
+        let st = Store::open(&db).unwrap();
+        let id = st
+            .identify_song(&[7; 200], "T", "A", "t.wav", 60.0)
+            .unwrap();
+        // A file where the folder should be: nothing can be written.
+        let place = dir.join("Blocked");
+        std::fs::write(&place, b"x").unwrap();
+        let keeper = Keeper::new(db, place.clone(), egui::Context::default());
+        let k = Kept {
+            file: keep::new_file(),
+            start: 0.0,
+            end: 1.0,
+            speed: 1.0,
+            key: 0,
+            shift: 0.0,
+            delay: 0.0,
+            part: Default::default(),
+            name: "One".into(),
+            volume: 1.0,
+            mute: false,
+        };
+        let voices = vec![(k.clone(), (Arc::new(vec![0.1; 100]), 8000))];
+        let (gone, back) = (Vec::new(), Vec::new());
+        keeper
+            .tx
+            .send(Job::Save(id, Save { voices, gone, back }))
+            .unwrap();
+        let flush = || {
+            let (tx, rx) = channel();
+            keeper.tx.send(Job::Flush(tx)).unwrap();
+            rx.recv().unwrap()
+        };
+        assert!(flush().is_err(), "a failure must be told before closing");
+        assert!(st.voices(id).unwrap().is_empty());
+        std::fs::remove_file(&place).unwrap();
+        assert_eq!(flush(), Ok(()));
+        assert_eq!(st.voices(id).unwrap(), [k]);
     }
 }

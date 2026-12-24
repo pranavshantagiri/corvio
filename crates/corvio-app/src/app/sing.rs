@@ -45,6 +45,8 @@ pub(super) struct Singing {
     pub(super) start: f64,
     pub(super) speed: f64,
     pub(super) key: i32,
+    /// How far it has come. The engine may have gone to another song.
+    pub(super) at: f64,
     /// A further voice, not in place of the one shown.
     pub(super) add: bool,
     pub(super) started: std::time::Instant,
@@ -266,7 +268,8 @@ impl App {
 
     /// Record from here on: a further voice, or in place of the one shown.
     pub(super) fn sing_from(&mut self, from: f64, add: bool) {
-        self.wait_for_voices();
+        // Voices that were not on the screen yet are not to be replaced.
+        let add = self.wait_for_voices() || add;
         let Some(duration) = self.song.as_ref().map(|s| s.duration) else {
             return;
         };
@@ -290,8 +293,10 @@ impl App {
     /// Record from line `i`, which begins at `from`, to wherever it is stopped.
     /// What there is before the line stays.
     pub(super) fn sing_on_from(&mut self, i: usize, from: f64) {
-        self.wait_for_voices();
         let run_up = self.set.run_up;
+        if self.wait_for_voices() {
+            return self.sing_from(from - run_up * self.speed, true);
+        }
         let (Some((speed, _)), Some(song)) = (self.voices.pace(), &self.song) else {
             return self.start_singing(from - run_up * self.speed);
         };
@@ -363,6 +368,10 @@ impl App {
 
     /// Record from `start` to `end`. False if there is nothing to do it with.
     fn record(&mut self, start: f64, end: f64, speed: f64) -> bool {
+        if self.playing.opening() {
+            self.status = "Another song is being opened".into();
+            return false;
+        }
         self.leave_take();
         if self.engine.is_none() {
             self.status = "No sound output found.".into();
@@ -393,6 +402,7 @@ impl App {
             start,
             speed,
             key: self.pitch,
+            at: start,
             add: false,
             started: std::time::Instant::now(),
             lead: Vec::new(),
@@ -420,6 +430,7 @@ impl App {
                 s.live.feed(&s.rec[n..]);
                 s.heard |= s.mic.level() > 0.02;
                 if playing && pos > s.start {
+                    s.at = pos;
                     if let Some(p) = s.live.midi {
                         s.trace.push((pos - 0.05 * s.speed, p));
                     }
@@ -480,7 +491,12 @@ impl App {
         let Some(mut s) = self.singing.take() else {
             return;
         };
-        let end = self.position_secs();
+        let now = self.position_secs();
+        let end = if (s.at..s.at + 2.0).contains(&now) {
+            now
+        } else {
+            s.at
+        };
         self.send(Command::Pause);
         self.send(Command::SetRegion(None));
         s.lead.sort_by(f64::total_cmp);

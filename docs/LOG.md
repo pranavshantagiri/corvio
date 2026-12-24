@@ -4,6 +4,24 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Recordings: more ways to lose one, closed
+
+**What was possible, and now is not:**
+- Closing Corvio after a failed write lost the recording. Corvio now tries once more and, if it fails, stays open and asks. "Not saved" stands in the Take panel, with the reason, as long as it is true.
+- Another song opening while you sang threw the recording away as too short. It is now kept up to where it had come. Record waits while a song is being opened.
+- A song removed from the library left its recordings without an owner, and its number could go to another song. Removing now forgets the lyrics, notes, scores and own words, but the number stays taken. If the song comes back, so do its recordings.
+- If the library could not be opened, recordings were silently not saved. It is now tried every 5 seconds.
+- Record, pressed before the kept voices had been read, replaced one that had never been on the screen. It now adds a voice.
+- With two Corvios open, a voice deleted in one came back through the other.
+
+**Why:** a review that walked through every order of events.
+
+**Checked:** by tests: a blocked folder is reported and saved later; voices of a removed song come back; deleting from two sides.
+
+The real program was closed on a hidden desktop: with nothing recorded it ends; in the middle of a recording it ends and the 6.1 s are on the disk; with the folder blocked it stays open.
+
+**Not tested:** the keys of the question on closing; another song opening while recording. A crash while singing still loses that recording. When the window is minimised for more than a minute while recording, the end may be missing: the microphone is read by the window.
+
 ### Karaoke: recordings are kept
 
 **What:** the voices of a song are there again when it is opened in Karaoke, with their names, volumes and delays. They are saved as soon as you stop singing, and when another song begins or Corvio is closed, also in the middle of a recording. They are in the folder `Voices` beside the library.

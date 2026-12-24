@@ -239,6 +239,9 @@ pub struct App {
     voices_open: bool,
     /// Writes and reads recordings; begun when first needed.
     keeper: Option<keep::Keeper>,
+    /// Why recordings are not on the disk.
+    unkept: Option<String>,
+    closing: keep::Closing,
     /// The engine is playing the recording, not the song.
     hearing_take: bool,
     only_me: bool,
@@ -539,6 +542,8 @@ impl App {
             voices: Default::default(),
             voices_open: false,
             keeper: None,
+            unkept: None,
+            closing: Default::default(),
             hearing_take: false,
             only_me: false,
             checking: None,
@@ -1734,10 +1739,8 @@ impl App {
         self.tick_singing();
         self.tick_hum();
         self.tick_dub();
-        if ctx.input(|i| i.viewport().close_requested()) {
-            self.save_dub();
-            self.keep_before_closing();
-        }
+        self.close_when_kept(ctx);
+        self.closing_window(ctx);
         self.tick_delay_taps();
         if self.scrub.is_some() && !ctx.input(|i| i.pointer.any_down()) {
             self.end_scrub();

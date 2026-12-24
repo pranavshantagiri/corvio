@@ -846,6 +846,7 @@ impl App {
         let several = self.voices.all.len() > 1;
         let room = self.voices.all.len() < voices::MOST;
         let gone = self.voices.undo_name();
+        let not_kept = self.not_kept();
         let redo = self.voices.can_redo();
         // From the line that is chosen, or from the beginning.
         let chosen_line = self.selected.filter(|&i| i > 0);
@@ -862,6 +863,10 @@ impl App {
             ui,
             "Take",
             |ui| {
+                if let Some(why) = &not_kept {
+                    ui.label(RichText::new("Not saved").color(th().miss))
+                        .on_hover_text(why);
+                }
                 if several && th().simple {
                     ui.switch(&mut open, "Voices");
                 }

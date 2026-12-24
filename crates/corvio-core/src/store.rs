@@ -214,6 +214,9 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        if conn.prepare("SELECT hidden FROM songs LIMIT 0").is_err() {
+            conn.execute_batch("ALTER TABLE songs ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")?;
+        }
         if conn.prepare("SELECT words FROM lamps LIMIT 0").is_err() {
             conn.execute_batch("ALTER TABLE lamps ADD COLUMN words INTEGER NOT NULL DEFAULT 0")?;
         }
@@ -276,7 +279,7 @@ impl Store {
         }
         if let Some((id, _)) = best {
             self.conn.execute(
-                "UPDATE songs SET path = ?2,
+                "UPDATE songs SET path = ?2, hidden = 0,
                     title = CASE WHEN title = '' THEN ?3 ELSE title END,
                     artist = CASE WHEN artist = '' THEN ?4 ELSE artist END
                  WHERE id = ?1",
@@ -303,7 +306,8 @@ impl Store {
 
     pub fn songs(&self) -> Result<Vec<SongRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, artist, path, duration FROM songs ORDER BY artist, title",
+            "SELECT id, title, artist, path, duration FROM songs WHERE hidden = 0
+             ORDER BY artist, title",
         )?;
         let rows = stmt.query_map([], Self::song_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -328,8 +332,22 @@ impl Store {
         Ok(())
     }
 
+    /// Forget all about a song but the recordings of it, which are found again
+    /// if it ever comes back. Its number is not given to another song.
     pub fn delete_song(&self, id: SongId) -> Result<()> {
-        self.conn.execute("DELETE FROM songs WHERE id = ?1", [id])?;
+        let tx = self.conn.unchecked_transaction()?;
+        for sql in [
+            "DELETE FROM annotations WHERE song_id = ?1",
+            "DELETE FROM line_progress WHERE song_id = ?1",
+            "DELETE FROM lamps WHERE song_id = ?1",
+            "UPDATE cards SET song_id = NULL WHERE song_id = ?1",
+            "DELETE FROM settings WHERE key IN ('dub_' || ?1, 'pads_' || ?1)",
+            "UPDATE songs SET hidden = 1, title = '', artist = '', path = '', lrc = NULL
+             WHERE id = ?1",
+        ] {
+            self.conn.execute(sql, [id])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -432,9 +450,16 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Note these voices, in this order, and that `gone` were taken away.
-    /// Others that are kept for the song stay as they are.
-    pub fn set_voices(&self, id: SongId, voices: &[Kept], gone: &[String]) -> Result<()> {
+    /// Note these voices, in this order, that `gone` were taken away, and that
+    /// `back` were put back. Others kept for the song stay as they are, also
+    /// what another Corvio took away in the meantime.
+    pub fn set_voices(
+        &self,
+        id: SongId,
+        voices: &[Kept],
+        gone: &[String],
+        back: &[String],
+    ) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         for f in gone {
             self.conn.execute(
@@ -442,11 +467,17 @@ impl Store {
                 [f],
             )?;
         }
+        for f in back {
+            let sql = "UPDATE voices SET gone_at = NULL WHERE file = ?1";
+            self.conn.execute(sql, [f])?;
+        }
         for (place, v) in voices.iter().enumerate() {
             self.conn.execute(
-                "INSERT OR REPLACE INTO voices (file, song_id, place, start, stop, speed, pitch,
-                 shift, delay, part, name, volume, mute, gone_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL)",
+                "INSERT INTO voices (file, song_id, place, start, stop, speed, pitch,
+                 shift, delay, part, name, volume, mute)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                 ON CONFLICT(file) DO UPDATE SET place = ?3, start = ?4, stop = ?5, speed = ?6,
+                 pitch = ?7, shift = ?8, delay = ?9, part = ?10, name = ?11, volume = ?12, mute = ?13",
                 params![
                     v.file,
                     id,
@@ -845,9 +876,7 @@ mod tests {
     #[test]
     fn voices_are_kept_until_taken_away() {
         let st = Store::open_in_memory().unwrap();
-        let id = st
-            .identify_song(&[1; 200], "T", "A", "t.wav", 60.0)
-            .unwrap();
+        let id = st.identify_song(&fp(1), "T", "A", "t.wav", 60.0).unwrap();
         let voice = |n: &str| Kept {
             file: format!("{n}.wav"),
             start: 1.0,
@@ -862,22 +891,38 @@ mod tests {
             mute: true,
         };
         let (a, b, c) = (voice("a"), voice("b"), voice("c"));
-        st.set_voices(id, &[a.clone(), b.clone()], &[]).unwrap();
+        st.set_voices(id, &[a.clone(), b.clone()], &[], &[])
+            .unwrap();
         assert_eq!(st.voices(id).unwrap(), [a.clone(), b.clone()]);
         // One not mentioned is not lost.
-        st.set_voices(id, &[b.clone(), c.clone()], &[]).unwrap();
-        assert_eq!(st.voices(id).unwrap().len(), 3);
-        st.set_voices(id, &[c.clone(), b.clone()], &["a.wav".into()])
+        st.set_voices(id, &[b.clone(), c.clone()], &[], &[])
             .unwrap();
-        assert_eq!(st.voices(id).unwrap(), [c, b]);
+        assert_eq!(st.voices(id).unwrap().len(), 3);
+        st.set_voices(id, &[c.clone(), b.clone()], &["a.wav".into()], &[])
+            .unwrap();
+        assert_eq!(st.voices(id).unwrap(), [c.clone(), b.clone()]);
+        // Another Corvio still shows it; only an undo brings it back.
+        st.set_voices(id, &[a.clone()], &[], &[]).unwrap();
+        assert_eq!(st.voices(id).unwrap(), [c.clone(), b.clone()]);
+        st.set_voices(id, &[a.clone()], &[], &["a.wav".into()])
+            .unwrap();
+        assert_eq!(st.voices(id).unwrap().len(), 3);
+        st.set_voices(id, &[c.clone(), b.clone()], &["a.wav".into()], &[])
+            .unwrap();
         assert!(st.old_voices(7).unwrap().is_empty());
         assert_eq!(st.old_voices(0).unwrap(), ["a.wav"]);
         st.forget_voice("b.wav").unwrap();
         st.forget_voice("a.wav").unwrap();
         assert!(st.old_voices(0).unwrap().is_empty());
-        // Another song may get the same number; it must not get the voices.
+        // Taken out of the library and added again.
+        st.set_lyrics(id, "[00:01.00]Hello").unwrap();
         st.delete_song(id).unwrap();
-        assert!(st.voices(id).unwrap().is_empty());
+        assert!(st.songs().unwrap().is_empty() && st.lyrics(id).unwrap().is_none());
+        let other = st.identify_song(&fp(2), "O", "A", "o.wav", 60.0).unwrap();
+        assert!(other != id && st.voices(other).unwrap().is_empty());
+        let again = st.identify_song(&fp(1), "T", "A", "t.wav", 60.0).unwrap();
+        assert_eq!(st.voices(again).unwrap(), [c, b]);
+        assert_eq!(st.songs().unwrap().len(), 2);
     }
 
     fn fp(seed: u32) -> Vec<u32> {
