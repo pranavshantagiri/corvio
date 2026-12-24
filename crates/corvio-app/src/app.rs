@@ -39,6 +39,7 @@ use crate::theme::{self, th, Theme};
 use crate::widgets::{self, fmt_time};
 
 mod by_hand;
+mod dub;
 mod library;
 mod options;
 pub mod panes;
@@ -243,6 +244,7 @@ pub struct App {
     /// Nothing but the lyrics, over the whole screen.
     big_lyrics: bool,
     recall: recall::Recall,
+    dub: dub::Dub,
     warm: warm::Warm,
     /// The part to sing in Karaoke, and whether it is hummed along.
     part: corvio_core::practice::harmony::Part,
@@ -536,6 +538,7 @@ impl App {
             listed_line: None,
             big_lyrics: false,
             recall: Default::default(),
+            dub: Default::default(),
             warm: Default::default(),
             part: Default::default(),
             hum: false,
@@ -796,6 +799,7 @@ impl App {
             back = Some(load("backdrop", c.back));
             large = Some(load("large cover", c.large));
         }
+        self.save_dub();
         self.song = Some(Song {
             track: r.track.clone(),
             id,
@@ -818,6 +822,7 @@ impl App {
         });
         self.start_song_map();
         self.hummed = None;
+        self.load_dub();
         if self.tab == Tab::Start {
             // It is a recent song now.
             self.refresh_review();
@@ -1716,6 +1721,10 @@ impl App {
         self.update_song_map();
         self.tick_singing();
         self.tick_hum();
+        self.tick_dub();
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.save_dub();
+        }
         self.tick_delay_taps();
         if self.scrub.is_some() && !ctx.input(|i| i.pointer.any_down()) {
             self.end_scrub();
@@ -1781,7 +1790,22 @@ impl App {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
                     .show(ctx, |ui| {
-                        section(ui, "Lyrics", |_| {}, |ui| self.lyrics_view(ui))
+                        // The title bar's keys need the app too, so they are
+                        // drawn over it afterwards.
+                        let bar = ui.available_rect_before_wrap();
+                        section(
+                            ui,
+                            if self.dub.open { "Dub" } else { "Lyrics" },
+                            |_| {},
+                            |ui| {
+                                if self.dub.open {
+                                    self.dub_view(ui)
+                                } else {
+                                    self.lyrics_view(ui)
+                                }
+                            },
+                        );
+                        crate::controls::title_keys(ui, bar, |ui| self.dub_keys(ui));
                     });
             }
             Tab::Recordings => {

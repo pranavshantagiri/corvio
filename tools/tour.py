@@ -30,6 +30,8 @@ PARTS = {
             "wait:.3;shot:{t}_above;",
     "warm": "click:Start;wait:.2;click:Warm-up;wait:.2;click:Find range;wait:9;shot:{t}_range;click:Stop;wait:.1;"
             "click:Scales;wait:5;shot:{t}_scales;click:Stop;",
+    "dub": f"open:{demo};click:Words;click:Dub;wait:.2;click:Your line 1;type:Bring it home to tea;key:Enter;wait:.2;"
+           "type:Slowly dine by the fire;wait:.2;shot:{t}_dub;click:Sing it;wait:.2;shot:{t}_dub_sing;",
     "learn": f"open:{demo};click:Sing;click:Learn;wait:.5;shot:{{t}}_learn;click:Recall;"
              "wait:.1;click:Slowly line by line;wait:.5;shot:{t}_recall;click:Whole line;wait:.1;click:slowly;click:line;"
              "wait:.1;shot:{t}_recall2;click:by;wait:.05;click:line;wait:.3;shot:{t}_recall3;",
@@ -44,6 +46,8 @@ runs = []
 for t in themes:
     first = "" if t == "black" else f"click:Settings;wait:.2;click:{t.capitalize()};wait:.2;"
     steps = first + "".join(PARTS[p] for p in parts).replace("{t}", t)
+    if t == "dusk":  # Words is in a menu there
+        steps = steps.replace("click:Words;", "click:More;wait:.1;click:Words;")
     env = dict(os.environ, CORVIO_TEST_MIC=voice, CORVIO_STEPS=steps)
     runs.append((t, subprocess.Popen([exe, "look::look", "--ignored", "--nocapture"], env=env, cwd=root,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")))

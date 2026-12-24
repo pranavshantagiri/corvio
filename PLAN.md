@@ -122,7 +122,8 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Harmony on the Sing screen, in Karaoke: choose Lead, Above or Below; switch for the guide; show the lead faintly and the moves; then tick the next two
 - [x] Harmony (R11): find the key, build a part a third above or below, sing it alone and then against the lead
 - [x] Your voice as a line over the part's notes; score each note and each move from one note to the next (how clean the slide is, and whether it lands)
-- [ ] Dub: your own words over the backing; video clips; subtitles; several voices
+- [x] Dub: your own words with the song's times, sung in Karaoke; subtitles
+- [ ] Dub: several voices mixed; video clips; correct a syllable count by hand
 
 ## Phase 7: Band (design 8, R9)
 - [ ] Rooms: one person opens a room, the others on the same Wi-Fi see it and join; no account

@@ -311,6 +311,21 @@ impl Controls for Ui {
 }
 
 /// A titled panel with an edge. `right` draws at the right end of the title.
+/// Keys at the right of a section's title bar, drawn after the section. `at`
+/// is the space it was given.
+pub fn title_keys(ui: &mut Ui, at: Rect, keys: impl FnOnce(&mut Ui)) {
+    let t = th();
+    let (tall, inset) = if t.simple { (34.0, 14.0) } else { (24.0, 8.0) };
+    let bar = at.with_max_y(at.top() + tall + 1.0);
+    let mut r = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(bar.shrink2(Vec2::new(inset - 4.0, 2.0)))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    r.spacing_mut().interact_size.y = if t.simple { 24.0 } else { 18.0 };
+    keys(&mut r);
+}
+
 pub fn section<R>(
     ui: &mut Ui,
     title: &str,

@@ -511,6 +511,8 @@ impl App {
         }
         let (state, color) = self.state();
         let (mut part, mut hum) = (self.part, self.hum);
+        let mut dub = self.dub.sing;
+        let has_dub = self.has_dub();
         let (along, locked) = (self.way == Way::Along, self.singing.is_some());
         let known = self.map.key.filter(|_| !self.map.notes.is_empty());
         let song_key = known.map(|k| {
@@ -567,6 +569,11 @@ impl App {
                 if along {
                     ui.add_space(8.0);
                     part_keys(ui, song_key, locked, &mut part, &mut hum);
+                    if has_dub {
+                        ui.add_space(6.0);
+                        ui.switch(&mut dub, "Dub")
+                            .on_hover_text("Your words instead of the song's");
+                    }
                 }
             },
             |ui| {
@@ -581,6 +588,9 @@ impl App {
             },
         );
         (self.part, self.hum) = (part, hum);
+        if dub != self.dub.sing {
+            self.sing_dub(dub);
+        }
         ui.add_space(6.0);
         if learn {
             self.coach_panel(ui);
@@ -692,7 +702,7 @@ impl App {
                     }
                     _ => &[],
                 },
-                words: &self.map.words,
+                words: self.shown_words(),
                 trace,
                 key,
                 pos,
@@ -782,10 +792,10 @@ impl App {
             let words: Vec<&WordTick> = line
                 .filter(|_| synced)
                 .and_then(|l| Some((l.start?, l.end?)))
-                .map(|(a, b)| self.map.words_between(a, b).collect())
+                .map(|(a, b)| sing::words_between(self.shown_words(), a, b).collect())
                 .unwrap_or_default();
             if words.is_empty() {
-                let text = line.map_or(" ", |l| l.text.as_str());
+                let text = now.map_or(" ", |i| self.line_text(i));
                 let c = if synced { t.song } else { t.text };
                 ui.label(RichText::new(text).font(widgets::lyric_font(size)).color(c));
             } else {
@@ -797,7 +807,11 @@ impl App {
             if self.take_shown() {
                 return;
             }
-            let after = self.lyrics.lines.get(next).map_or(" ", |l| l.text.as_str());
+            let after = if next < self.lyrics.lines.len() {
+                self.line_text(next)
+            } else {
+                " "
+            };
             let small = widgets::lyric_font(size * 0.62);
             ui.label(RichText::new(after).font(small).color(t.weak));
         });
@@ -1475,7 +1489,7 @@ impl App {
                     let color = if now == Some(i) { t.song } else { t.text };
                     let width = ui.available_width() - 4.0;
                     let secret = self.is_secret(i);
-                    let text = if secret { "____" } else { &l.text };
+                    let text = if secret { "____" } else { self.line_text(i) };
                     let galley = ui.painter().layout(
                         text.into(),
                         widgets::lyric_font(self.set.list_size as f32),

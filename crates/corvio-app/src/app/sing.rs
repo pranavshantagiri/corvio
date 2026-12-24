@@ -17,6 +17,8 @@ pub(super) enum Way {
 #[derive(Default)]
 pub(super) struct SongMap {
     pub(super) notes: Vec<Note>,
+    /// Goes up when the words change.
+    pub(super) edition: usize,
     /// The parts above and below the melody.
     pub(super) second: [Vec<Note>; 2],
     pub(super) key: Option<harmony::Key>,
@@ -80,6 +82,7 @@ impl SongMap {
     }
 
     fn set_words(&mut self, lines: Vec<Vec<WordTick>>) {
+        self.edition += 1;
         self.counts = lines.iter().map(Vec::len).collect();
         self.words = lines.into_iter().flatten().collect();
     }
@@ -99,12 +102,23 @@ impl SongMap {
         let words = self.words.get(sum(a)..sum(b + 1));
         words.unwrap_or_default().to_vec()
     }
+}
 
-    /// Words that start within these times.
-    pub(super) fn words_between(&self, a: f64, b: f64) -> impl Iterator<Item = &WordTick> {
-        let from = self.words.partition_point(|w| w.start < a - 0.001);
-        self.words[from..].iter().take_while(move |w| w.start < b)
-    }
+/// Words that start within these times.
+pub(super) fn words_between(all: &[WordTick], a: f64, b: f64) -> impl Iterator<Item = &WordTick> {
+    let from = all.partition_point(|w| w.start < a - 0.001);
+    all[from..].iter().take_while(move |w| w.start < b)
+}
+
+/// A new file among the recordings: "Title (take 2).wav".
+pub(super) fn free_name(title: &str, what: &str, ending: &str) -> PathBuf {
+    let tidy = |c| if "<>:\"/\\|?*".contains(c) { '_' } else { c };
+    let title: String = title.chars().map(tidy).collect();
+    let dir = recordings_dir();
+    (1..)
+        .map(|n| dir.join(format!("{title} ({what} {n}).{ending}")))
+        .find(|p| !p.exists())
+        .unwrap()
 }
 
 impl Finished {
@@ -600,15 +614,7 @@ impl App {
         };
         let Some(mix) = &f.mix else { return };
         let dir = recordings_dir();
-        let clean: String = song
-            .title
-            .chars()
-            .map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c })
-            .collect();
-        let path = (1..)
-            .map(|n| dir.join(format!("{clean} (take {n}).wav")))
-            .find(|p| !p.exists())
-            .unwrap();
+        let path = free_name(&song.title, "take", "wav");
         let res = std::fs::create_dir_all(&dir)
             .map_err(Into::into)
             .and_then(|()| take::write_wav(&path, &mix.original));

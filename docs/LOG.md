@@ -4,6 +4,20 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Dub: your own words to the song
+
+**What:** the Words screen has a switch, Lyrics or Dub. Dub has a line to write in below each line of the song, with your syllables next to the song's: green when they match. Enter plays the line and goes to the next. "Sing it" opens Karaoke with your words and the singer turned off, if the song allows it; Dub in the Melody bar switches between the two texts. "Save subtitles" writes an SRT file next to the recordings.
+
+**Why:** Phase 6, and the wish for a dubbing section.
+
+**How the times are found:** every word of the song is cut into its syllables, and your syllables take those times one by one. With more or fewer, they are spread over the same stretch. Lines you leave empty keep the song's words.
+
+**Checked:** times, pauses and subtitles by tests; writing, keeping and singing a line on the screen. The song's lyrics and files are not changed: your words are kept in Corvio's own library.
+
+**Known:** syllables are counted from the spelling, by rules for English, French, German and Spanish and a rough guess elsewhere, and cannot be corrected by hand yet. If a song's lyrics are replaced by others with different lines, your words stay at their line numbers.
+
+**Not tested:** the subtitle file in a video editor.
+
 ### Warm-up: your range, a key that fits, and scales
 
 **What:** a screen opened from Start and from Karaoke. "Find range" listens: a note held for 0.8 s counts, a squeak or a slide does not. It shows how far a held note wanders in cents. Lowest and highest can be heard, corrected by hand and cleared. "Scales" plays five notes up and down, starting a semitone higher each time, within the range, and counts the notes you hit. When the range is known and another key would suit it better, Karaoke shows "Fits -2" beside Key; a click takes that key.
