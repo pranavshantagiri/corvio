@@ -56,7 +56,14 @@ pub(super) struct Singing {
     pub(super) over: usize,
     /// Singing part of the finished take again: the line, and the song time
     /// to replace.
-    pub(super) retake: Option<(usize, f64, f64)>,
+    pub(super) retake: Option<Retake>,
+}
+
+/// The stretch of song time to replace, up to `to` or to where it is stopped.
+pub(super) struct Retake {
+    line: usize,
+    from: f64,
+    to: Option<f64>,
 }
 
 pub(super) struct Finished {
@@ -274,6 +281,27 @@ impl App {
         self.sing_from(from, false);
     }
 
+    /// Record from line `i`, which begins at `from`, to wherever it is stopped.
+    /// What there is before the line stays.
+    pub(super) fn sing_on_from(&mut self, i: usize, from: f64) {
+        let run_up = self.set.run_up;
+        let (Some((speed, _)), Some(song)) = (self.voices.pace(), &self.song) else {
+            return self.start_singing(from - run_up * self.speed);
+        };
+        let end = song.duration;
+        self.record_again(i, from - 0.15, None, (from - run_up * speed).max(0.0), end);
+    }
+
+    /// The speed and key now heard.
+    pub(super) fn heard_pace(&self) -> (f64, i32) {
+        match (&self.singing, self.voices.pace()) {
+            (Some(s), _) => (s.speed, s.key),
+            // The mix has the speed in it already.
+            (None, Some((_, key))) if self.hearing_take => (1.0, key),
+            _ => (self.speed, self.pitch),
+        }
+    }
+
     /// The song time of line `i` in the finished take, if it is all there.
     /// Starts a touch early, as singers do, and leaves room for the next.
     pub(super) fn retakeable(&self, i: usize) -> Option<(f64, f64)> {
@@ -289,18 +317,28 @@ impl App {
         let Some((from, to)) = self.retakeable(i) else {
             return;
         };
-        let Some((speed, key)) = self.voices.pace() else {
+        let Some((speed, _)) = self.voices.pace() else {
             return;
         };
         let start = (from - self.set.run_up.max(1.0) * speed).max(0.0);
-        if self.record(start, to + 0.15, speed) {
+        self.record_again(i, from, Some(to), start, to + 0.15);
+    }
+
+    fn record_again(&mut self, line: usize, from: f64, to: Option<f64>, start: f64, end: f64) {
+        let Some((speed, key)) = self.voices.pace() else {
+            return;
+        };
+        if self.record(start, end, speed) {
             self.send(Command::SetPitch(key as f64));
             if let Some(s) = &mut self.singing {
                 s.key = key;
-                s.retake = Some((i, from, to));
+                s.retake = Some(Retake { line, from, to });
             }
-            self.selected = Some(i);
-            self.status = format!("Line {} again. Use headphones.", i + 1);
+            self.selected = Some(line);
+            self.status = match to {
+                Some(_) => format!("Line {} again. Use headphones.", line + 1),
+                None => format!("Recording from line {}. Use headphones.", line + 1),
+            };
         }
     }
 
@@ -448,12 +486,15 @@ impl App {
             delay = f.delay;
         }
         let shift = lead + MIC_DELAY + delay;
-        if let Some((line, from, to)) = s.retake {
+        if let Some(Retake { line, from, to }) = s.retake {
+            let open = to.is_none();
+            let to = to.unwrap_or(end.max(from));
             // Stopped before the end: keep the old line.
-            if end < to - 0.1 {
+            if end < to - 0.1 || to < from + 0.3 {
                 self.status = format!("Line {} kept as it was", line + 1);
                 return;
             }
+            self.voices.touched();
             if let Some(f) = self.voices.get_mut() {
                 let new = Take {
                     voice: Arc::new(s.rec),
@@ -467,7 +508,10 @@ impl App {
                 let old = f.take.clone();
                 f.take.join(&new, from, to);
                 f.before = Some(old);
-                self.status = format!("Line {} replaced", line + 1);
+                self.status = match open {
+                    true => format!("Replaced from line {}", line + 1),
+                    false => format!("Line {} replaced", line + 1),
+                };
                 self.analyse_take();
             }
             return;

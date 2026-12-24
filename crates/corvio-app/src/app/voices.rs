@@ -47,7 +47,10 @@ pub(super) struct Voices {
     stale: bool,
     bed: Option<Bed>,
     pub saved: bool,
-    gone: Option<Gone>,
+    /// The last few taken away, newest last.
+    gone: Vec<Gone>,
+    /// The recording that an undo took back out.
+    redo: Option<(usize, Finished)>,
     /// How many rows were drawn, to scroll to a new one.
     listed: usize,
 }
@@ -85,17 +88,15 @@ impl Voices {
             Some(old) => {
                 new.name = old.name.clone();
                 (new.volume, new.mute) = (old.volume, old.mute);
-                self.gone = Some(Gone {
-                    at: self.now,
-                    voice: std::mem::replace(old, new),
-                    replaced: true,
-                });
+                let voice = std::mem::replace(old, new);
+                self.away(self.now, voice, true);
             }
             None => {
                 new.name = self.new_name();
                 self.all.push(new);
                 self.now = self.all.len() - 1;
-                self.gone = None;
+                // Only places at or behind the new one would have moved.
+                self.redo = None;
             }
         }
     }
@@ -108,31 +109,62 @@ impl Voices {
         if self.now > at || self.now == self.all.len() {
             self.now -= 1;
         }
-        self.gone = Some(Gone {
+        self.away(at, voice, false);
+    }
+
+    fn away(&mut self, at: usize, voice: Finished, replaced: bool) {
+        self.redo = None;
+        if self.gone.len() == 3 {
+            self.gone.remove(0);
+        }
+        self.gone.push(Gone {
             at,
             voice,
-            replaced: false,
+            replaced,
         });
+    }
+
+    /// A part of the voice shown is about to be replaced: only the last such
+    /// change can be undone, so the others need not be kept.
+    pub fn touched(&mut self) {
+        self.redo = None;
+        for f in &mut self.all {
+            f.before = None;
+        }
     }
 
     /// What `undo` would do.
     pub fn undo_name(&self) -> Option<&'static str> {
-        self.gone.as_ref().map(|g| match g.replaced {
+        self.gone.last().map(|g| match g.replaced {
             true => "Undo record",
             false => "Undo delete",
         })
     }
 
     pub fn undo(&mut self) {
-        let Some(g) = self.gone.take() else { return };
-        if g.replaced {
-            if let Some(f) = self.all.get_mut(g.at) {
-                *f = g.voice;
-            }
-        } else {
-            self.all.insert(g.at.min(self.all.len()), g.voice);
+        let Some(g) = self.gone.pop() else { return };
+        let at = g.at.min(self.all.len());
+        self.redo = None;
+        match self.all.get_mut(at).filter(|_| g.replaced) {
+            Some(f) => self.redo = Some((at, std::mem::replace(f, g.voice))),
+            None => self.all.insert(at, g.voice),
         }
-        self.now = g.at.min(self.all.len() - 1);
+        self.now = at;
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.redo.is_some()
+    }
+
+    pub fn redo(&mut self) {
+        let Some((at, new)) = self.redo.take() else {
+            return;
+        };
+        if let Some(f) = self.all.get_mut(at) {
+            let old = std::mem::replace(f, new);
+            self.now = at;
+            self.away(at, old, true);
+        }
     }
 }
 
@@ -356,6 +388,13 @@ mod tests {
             (v.all[0].take.start, v.all[0].name.as_str()),
             (0.5, "Voice 1")
         );
+        v.undo();
+        assert_eq!(v.all[0].take.start, 0.0);
+        v.redo();
+        assert_eq!(v.all[0].take.start, 0.5);
+        // Two tries later the first is still there.
+        v.put(voice(0.7, 1.0), false);
+        v.undo();
         v.undo();
         assert_eq!(v.all[0].take.start, 0.0);
         v.delete(1);

@@ -4,6 +4,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Karaoke: sing on from a line, and undo further back
+
+**What:**
+- "From line 3" now keeps what you sang before that line, and replaces the rest up to where you stop. Before, it replaced the whole recording by a part.
+- "Add voice" begins at the chosen line, and says so on the key.
+- The last three recordings taken away can be brought back, and "Redo record" returns the newer one.
+- While recording, the notes, the key and the sound delay follow the speed and key that are heard. With a further voice they could be those set for the song, which showed the wrong notes.
+
+**Why:** found by a review of the several voices.
+
+**Checked:** a recording that grows at both ends, undo and redo in tests, and three recordings in both themes. A further voice in another key than the song's was not tried on the screen.
+
 ### Player: the end of a song is counted, not guessed
 
 **What:** the engine counts the songs that came to their own end. Only that starts the next song.

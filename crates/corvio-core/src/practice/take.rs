@@ -395,13 +395,24 @@ impl Take {
 
     /// Sing `from` to `to` (song time) again: that part of `new` replaces
     /// this one's, faded over 30 ms at each end so the joins can't be heard.
-    /// Both must have the same speed.
+    /// Both must have the same speed. The take grows if it has to.
     pub fn join(&mut self, new: &Take, from: f64, to: f64) {
         let sr = self.voice_sr as f64;
+        let voice = std::sync::Arc::make_mut(&mut self.voice);
+        if from < self.start {
+            // What was recorded before its start was never part of it.
+            let lead = ((self.shift * sr).max(0.0) as usize).min(voice.len());
+            voice[..lead].fill(0.0);
+            let more = ((self.start - from) / self.speed * sr) as usize;
+            voice.splice(0..0, std::iter::repeat_n(0.0, more));
+            self.start = from;
+        }
+        self.end = self.end.max(to);
+        let last = ((to - self.start) / self.speed + self.shift) * sr;
+        voice.resize(voice.len().max(last as usize), 0.0);
         let place = |t: &Take, at: f64| (at - t.start) / t.speed + t.shift;
         let (a, b) = (place(self, from) * sr, place(self, to) * sr);
         let a = a.max(0.0) as usize;
-        // The old recording may have stopped early.
         let b = (b.max(0.0) as usize).min(self.voice.len());
         let first = place(new, from) * new.voice_sr as f64;
         let step = new.voice_sr as f64 / sr;
@@ -641,6 +652,27 @@ mod tests {
             panic!()
         };
         assert!(alone.channels[0].iter().any(|x| x.abs() > 0.3));
+    }
+
+    /// Sung on from a line, past the end of the old take, and from before it.
+    #[test]
+    fn a_take_grows() {
+        let sr = 8000;
+        let level = |v: f32, start: f64, end: f64, shift: f64| {
+            let n = (((end - start) / 0.5 + shift) * sr as f64) as usize;
+            let mut t = take(vec![v; n], sr, shift, 0.5);
+            (t.start, t.end) = (start, end);
+            t
+        };
+        let mut t = level(0.1, 1.0, 2.0, 0.2);
+        t.join(&level(0.5, 1.2, 3.0, 0.4), 1.5, 3.0);
+        t.join(&level(0.3, 0.2, 0.8, 0.0), 0.5, 0.8);
+        assert_eq!((t.start, t.end), (0.5, 3.0));
+        let at = |s: f64| t.voice[(((s - t.start) / t.speed + t.shift) * sr as f64) as usize];
+        let heard = [0.6, 0.9, 1.3, 1.7, 2.9].map(at);
+        for (x, want) in heard.into_iter().zip([0.3, 0.0, 0.1, 0.5, 0.5]) {
+            assert!((x - want).abs() < 0.01, "{heard:?}");
+        }
     }
 
     /// Voices that begin at different places, all heard where they were sung.

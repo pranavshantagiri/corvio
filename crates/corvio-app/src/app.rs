@@ -715,7 +715,7 @@ impl App {
                 let mut t = e.status().position() as f64 / s.sample_rate as f64;
                 if e.status().is_playing() {
                     // What the device can't know about, such as Bluetooth.
-                    let speed = if self.hearing_take { 1.0 } else { self.speed };
+                    let speed = self.heard_pace().0;
                     t = (t - self.set.sound_delay * speed).max(0.0);
                 }
                 // A recording plays in its own time; show where that is in the song.

@@ -519,7 +519,7 @@ impl App {
         let (along, locked) = (self.way == Way::Along, self.singing.is_some());
         let known = self.map.key.filter(|_| !self.map.notes.is_empty());
         let song_key = known.map(|k| {
-            let tonic = k.tonic + self.pitch;
+            let tonic = k.tonic + self.heard_pace().1;
             harmony::Key { tonic, ..k }.name()
         });
         let note = match (&self.singing, &self.checking, &self.practice) {
@@ -671,11 +671,7 @@ impl App {
             (None, Some(f)) if self.way == Way::Along => &f.trace,
             _ => &[],
         };
-        let key = self
-            .voices
-            .get()
-            .filter(|_| self.hearing_take)
-            .map_or(self.pitch, |f| f.take.key);
+        let key = self.heard_pace().1;
         let live = match (&self.singing, &self.checking) {
             (Some(s), _) => s.live.midi,
             (_, Some(c)) => c.midi,
@@ -850,7 +846,14 @@ impl App {
         let several = self.voices.all.len() > 1;
         let room = self.voices.all.len() < voices::MOST;
         let gone = self.voices.undo_name();
-        let (mut add, mut restore) = (false, false);
+        let redo = self.voices.can_redo();
+        // From the line that is chosen, or from the beginning.
+        let chosen_line = self.selected.filter(|&i| i > 0);
+        let from_line = chosen_line.and_then(|i| Some((i, self.lyrics.span(i)?.0)));
+        let add_name = from_line.map_or("Add voice".into(), |(i, _)| {
+            format!("Add voice from line {}", i + 1)
+        });
+        let (mut add, mut restore, mut forth) = (false, false, false);
         let mut open = self.voices_open;
         let rows = several && (open || !th().simple);
         let chosen = self.selected.filter(|&i| self.retakeable(i).is_some());
@@ -888,9 +891,12 @@ impl App {
                     solo = ui.switch(&mut self.only_me, "Voice only").changed();
                     let k = Key::new(if saved { "Saved" } else { "Save WAV" });
                     save = ui.add_enabled(sure && !saved, k).clicked();
-                    add = ui.add_enabled(room, Key::new("Add voice")).clicked();
+                    add = ui.add_enabled(room, Key::new(add_name.as_str())).clicked();
                     if let Some(name) = gone {
                         restore = ui.key(name).clicked();
+                    }
+                    if redo {
+                        forth = ui.key("Redo record").clicked();
                     }
                     let low = worst.filter(|w| w.score < 80.0).map(|w| w.line);
                     if let Some(i) = chosen.or(low) {
@@ -963,8 +969,13 @@ impl App {
             self.voices.undo();
             self.mix_voices();
         }
+        if forth {
+            self.voices.redo();
+            self.mix_voices();
+        }
         if add {
-            self.sing_from(0.0, true);
+            let run_up = self.set.run_up;
+            self.sing_from(from_line.map_or(0.0, |(_, s)| s - run_up), true);
         }
         if let Some(i) = again {
             self.retake_line(i);
@@ -1472,7 +1483,7 @@ impl App {
                 {
                     let b = Key::new(format!("From line {}", i + 1));
                     if ui.add(b.min_size(Vec2::new(0.0, 34.0))).clicked() {
-                        self.start_singing(s - self.set.run_up * self.speed);
+                        self.sing_on_from(i, s);
                     }
                 }
                 let on = self.checking.is_some();
