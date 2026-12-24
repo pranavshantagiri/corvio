@@ -4,6 +4,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### M4A files start on time
+
+**What:** the silence that AAC encoders add at both ends of an M4A file is left out, as it is for MP3. Lyrics saved for such a song move along, once.
+
+**Why:** Phase 5.1. The file was 1024 samples (23 ms) late, and albums had small gaps.
+
+**How:** the amount is noted in the file, either in its edit list or in the note iTunes writes. Symphonia reads neither, so `audio/mp4.rs` does. More than 0.2 s is taken for somebody's edit and left alone, as is a list that joins several pieces.
+
+**Checked:** two files made with FFmpeg, one with the description at the end and one at the start: 132,300 samples as in the original, and a click where it was, to the sample. Tests for both notes, for damaged files, and for what is left alone. Core tests (119), app tests (37).
+
+**Not tested:** a file bought from iTunes; its note was only tried with a made-up file. HE-AAC. A real album by ear.
+
 ### Words: how they are said
 
 **What:** on the Words screen, Japanese kana and Korean are also written in Latin letters, under the line and for the chosen word. With a Wiktionary dictionary loaded, the chosen word shows its phonetic spelling. Japanese letters now stand level with Latin ones.

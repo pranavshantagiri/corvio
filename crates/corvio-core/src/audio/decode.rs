@@ -185,7 +185,7 @@ fn decode_native(path: &Path) -> Result<Decoded> {
             Err(e) => return Err(e.into()),
         }
     }
-    let (rate, channels) = decode_packets(&params, &packets, PIECE)?;
+    let (rate, mut channels) = decode_packets(&params, &packets, PIECE)?;
     if rate > 0 {
         sample_rate = rate;
     }
@@ -198,7 +198,30 @@ fn decode_native(path: &Path) -> Result<Decoded> {
     }
     let secs = |n: Option<u32>| n.unwrap_or(0) as f64 / sample_rate as f64;
     meta.cut = (secs(lead), secs(tail));
+    if params.codec == CODEC_TYPE_AAC && meta.cut == (0.0, 0.0) {
+        if let Some((from, long)) = super::mp4::silence(path) {
+            meta.cut = trim(&mut channels, sample_rate, from, long);
+        }
+    }
     Ok((sample_rate, channels, meta))
+}
+
+/// Leave out the silence at both ends. Gives the seconds that went.
+fn trim(x: &mut [Vec<f32>], sr: u32, from: f64, long: Option<f64>) -> (f64, f64) {
+    let all = x.first().map_or(0, Vec::len);
+    let frames = |s: f64| (s * sr as f64).round() as usize;
+    // Encoders add less than this. More is somebody's edit, and stays.
+    let most = frames(0.2);
+    let from = Some(frames(from))
+        .filter(|n| *n < most.min(all))
+        .unwrap_or(0);
+    let end = long.map_or(all, |s| (from + frames(s)).min(all));
+    let end = if all - end < most { end } else { all };
+    for c in x {
+        c.truncate(end);
+        c.drain(..from.min(c.len()));
+    }
+    (from as f64 / sr as f64, (all - end) as f64 / sr as f64)
 }
 
 /// Packets decoded in one go, 13 to 40 seconds of music in most formats.
@@ -406,6 +429,34 @@ mod tests {
             // AAC fills bands with noise that is random by design.
             assert!(off < 1e-6 || params.codec == CODEC_TYPE_AAC, "{name:?}");
         }
+    }
+
+    #[test]
+    fn only_as_much_silence_goes_as_an_encoder_adds() {
+        let song = || vec![(0..88_200).map(|i| i as f32).collect::<Vec<f32>>(); 2];
+        let mut x = song();
+        let cut = trim(&mut x, 44_100, 1024.0 / 44_100.0, Some(1.95));
+        assert_eq!((x[0][0], x[1].len()), (1024.0, 85_995));
+        assert!((cut.0 + cut.1 - 0.05).abs() < 1e-6);
+        let mut x = song();
+        assert_eq!(trim(&mut x, 44_100, 0.5, Some(1.0)), (0.0, 0.0));
+        assert_eq!(x, song());
+    }
+
+    /// `CORVIO_M4A`: a file of 3 s with a click at sample 5000.
+    #[test]
+    #[ignore = "needs a file made with FFmpeg"]
+    fn m4a_starts_on_time() {
+        let path = std::env::var("CORVIO_M4A").unwrap();
+        let (b, meta) = decode_file(Path::new(&path)).unwrap();
+        let first = b.channels[0].iter().position(|x| x.abs() > 0.1);
+        println!(
+            "{} samples, click at {first:?}, cut {:?}",
+            b.len(),
+            meta.cut
+        );
+        assert_eq!(b.len(), 132_300);
+        assert!((4980..5010).contains(&first.unwrap()));
     }
 
     #[test]
