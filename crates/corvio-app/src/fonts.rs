@@ -61,9 +61,14 @@ pub fn available() -> Vec<&'static str> {
 fn drop_to_centre(font: &[u8]) -> Option<f32> {
     let u16_at = |i: usize| Some(u16::from_be_bytes([*font.get(i)?, *font.get(i + 1)?]));
     let i16_at = |i: usize| u16_at(i).map(|v| v as i16 as f32);
+    // A collection (.ttc) says where its first font begins.
+    let first = match font.get(..4)? {
+        b"ttcf" => ((u16_at(12)? as usize) << 16) | u16_at(14)? as usize,
+        _ => 0,
+    };
     let table = |tag: &[u8; 4]| -> Option<usize> {
-        (0..u16_at(4)? as usize).find_map(|k| {
-            let at = 12 + 16 * k;
+        (0..u16_at(first + 4)? as usize).find_map(|k| {
+            let at = first + 12 + 16 * k;
             (font.get(at..at + 4)? == tag).then_some(())?;
             Some(((u16_at(at + 8)? as usize) << 16) | u16_at(at + 10)? as usize)
         })

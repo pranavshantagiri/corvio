@@ -4,6 +4,28 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Words: how they are said
+
+**What:** on the Words screen, Japanese kana and Korean are also written in Latin letters, under the line and for the chosen word. With a Wiktionary dictionary loaded, the chosen word shows its phonetic spelling. Japanese letters now stand level with Latin ones.
+
+**Why:** to sing in a language whose letters you cannot read.
+
+**How:** by rule (`lyrics/roman.rs`), close to what is sung: Korean consonants change as they do in speech ("dongnimmun", "gachi"). No AI and no download. The phonetic spelling comes from the same file as the meanings. The Japanese font is a collection file, which the code that centres letters could not read.
+
+**Limits:** Kanji and Chinese stay as they are, as they need a dictionary of readings. The Japanese particle "ha" is written "ha", though it is said "wa".
+
+**Checked:** 25 examples of words and phrases, the dictionary file, and the screen. Core tests (117), app tests (37), a picture in Black.
+
+**Not tested:** by someone who speaks Japanese or Korean; a whole Wiktionary file.
+
+### More lyrics sources: none added
+
+**Decision:** LRCLIB stays the only online source, beside the lyrics in the song file, files next to it and those of foobar2000.
+
+**Why:** a source was to be added only after checking its terms. A search found no other whose terms clearly allow a free program to use it. Musixmatch sells full and timed lyrics under a licence, and the free programs for it go around that. The programs that use NetEase and Deezer do so without an official way in; no terms that allow it were found. lyrics.ovh: no terms found.
+
+**Not done:** the services were not asked, and their own pages of terms were not read one by one. Sending lyrics you timed yourself to LRCLIB is possible (its interface has a way to publish) and would help everyone; it is on the list.
+
 ### Dub: correct a syllable count by hand
 
 **What:** the count beside each line is a key. It opens the words of the line, yours and the song's, each with its number of syllables. A click gives a word one more, a right click one less. The words are timed by the corrected numbers.

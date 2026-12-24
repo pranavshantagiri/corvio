@@ -19,6 +19,14 @@ pub struct Entry {
     pub word: String,
     pub pos: String,
     pub glosses: Vec<String>,
+    /// How it is spoken, in phonetic letters.
+    pub ipa: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawSound {
+    #[serde(default)]
+    ipa: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -34,6 +42,8 @@ struct RawEntry {
     pos: String,
     #[serde(default)]
     senses: Vec<RawSense>,
+    #[serde(default)]
+    sounds: Vec<RawSound>,
 }
 
 #[derive(Default)]
@@ -76,6 +86,7 @@ impl Dictionary {
                 word: raw.word,
                 pos: raw.pos,
                 glosses,
+                ipa: raw.sounds.into_iter().find_map(|s| s.ipa),
             });
         }
         Ok(dict)
@@ -130,11 +141,13 @@ mod tests {
             word: "amour".into(),
             pos: "noun".into(),
             glosses: vec!["love".into()],
+            ipa: Some("/a.muʁ/".into()),
         });
         d.insert(Entry {
             word: "dreaming".into(),
             pos: "verb".into(),
             glosses: vec!["having dreams".into()],
+            ipa: None,
         });
         assert_eq!(d.lookup("Amour")[0].glosses[0], "love");
         assert_eq!(d.lookup("l'amour")[0].glosses[0], "love");
@@ -147,11 +160,12 @@ mod tests {
         let dir = std::env::temp_dir().join("corvio_dict_test.jsonl");
         std::fs::write(
             &dir,
-            "{\"word\":\"corazón\",\"pos\":\"noun\",\"senses\":[{\"glosses\":[\"heart\"]}]}\nnot json\n",
+            "{\"word\":\"corazón\",\"pos\":\"noun\",\"senses\":[{\"glosses\":[\"heart\"]}],\"sounds\":[{\"audio\":\"x\"},{\"ipa\":\"/koɾaˈθon/\"}]}\nnot json\n",
         )
         .unwrap();
         let d = Dictionary::load_kaikki(&dir).unwrap();
         assert_eq!(d.len(), 1);
+        assert_eq!(d.lookup("corazón")[0].ipa.as_deref(), Some("/koɾaˈθon/"));
         assert_eq!(d.lookup("Corazón")[0].glosses, vec!["heart".to_string()]);
     }
 

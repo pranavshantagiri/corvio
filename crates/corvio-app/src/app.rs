@@ -19,6 +19,7 @@ use corvio_core::library::{Index, ScanProgress, ScanStats};
 use corvio_core::lyrics::align;
 use corvio_core::lyrics::auto::{self, OnlineMatch, Query};
 use corvio_core::lyrics::lrc::{self, Lyrics};
+use corvio_core::lyrics::roman;
 use corvio_core::lyrics::words::{self, Voice};
 use corvio_core::practice::coach::{self, Focus, WordTick};
 use corvio_core::practice::plan::{PracticeOrder, Unit};
@@ -2342,6 +2343,9 @@ impl App {
                             );
                         }
                         ui.label(RichText::new(&line.text).size(18.0).strong());
+                        if let Some(r) = roman::romanise(&line.text) {
+                            ui.label(RichText::new(r).weak());
+                        }
                         ui.horizontal(|ui| {
                             let can = self.practice.is_none() && line.start.is_some();
                             if ui.add_enabled(can, Key::new("Play line")).clicked() {
@@ -2370,11 +2374,19 @@ impl App {
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.label(RichText::new(&w).strong().size(16.0));
+                                if let Some(r) = roman::romanise(&w) {
+                                    ui.label(r);
+                                }
                                 match &self.dict {
                                     Some(d) => {
                                         let entries = d.lookup(&w);
                                         if entries.is_empty() {
                                             ui.label(RichText::new("Not in dictionary").weak());
+                                        }
+                                        if let Some(ipa) =
+                                            entries.iter().find_map(|e| e.ipa.as_ref())
+                                        {
+                                            ui.label(ipa).on_hover_text("Pronunciation");
                                         }
                                         for e in entries.iter().take(4) {
                                             ui.label(RichText::new(&e.pos).italics().weak());

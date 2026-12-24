@@ -419,4 +419,32 @@ mod tests {
         look.run("click:Dub;wait:0.1");
         assert!(look.shows("Other lines") && look.shows("Bring it home to tea"));
     }
+
+    #[test]
+    fn words_show_how_they_are_said() {
+        let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo");
+        let demo = demo.join("Corvio Demo - Line by Line.wav");
+        let mut look = Look::new();
+        look.run(&format!("open:{};click:Words;wait:0.1", demo.display()));
+        {
+            let mut app = look.app.state_mut().app();
+            let text = "[00:01.00]さくら corazón\n[00:04.00]사랑해\n";
+            app.set_lyrics_text(text, true);
+            app.selected = Some(0);
+            let mut d = super::Dictionary::default();
+            d.insert(corvio_core::learn::dictionary::Entry {
+                word: "corazón".into(),
+                pos: "noun".into(),
+                glosses: vec!["heart".into()],
+                ipa: Some("/koɾaˈθon/".into()),
+            });
+            app.dict = Some(d.into());
+            app.lookup_word = Some("corazón".into());
+        }
+        look.run("wait:0.2;shot:said");
+        assert!(look.shows("sakura corazón") && look.shows("/koɾaˈθon/"));
+        look.app.state_mut().app().selected = Some(1);
+        look.run("wait:0.1");
+        assert!(look.shows("saranghae"));
+    }
 }

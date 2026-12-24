@@ -115,8 +115,10 @@ Phases run one after another. A phase is finished when its check passes. Design 
 
 ## Phase 6: Words, harmony, dubbing
 - [x] Words: fill the gap, finish the line (Recall in Learn)
-- [ ] Words: pronunciation
-- [ ] More lyrics sources, opt-in, after checking terms
+- [x] Words: pronunciation: phonetic spelling from the dictionary; kana and Korean in Latin letters
+- [ ] The same letters under the notes in Karaoke; readings for Kanji and Chinese
+- [x] More lyrics sources, after checking terms: none found that allows it, so none added
+- [ ] Send lyrics you timed yourself to LRCLIB, only when asked
 - [x] Warm-up: vocal range finder that suggests a key; hold a note; scales
 - [x] Harmony, in the core only: key, parts above and below, slips onto the lead, a score for each move, a hummed guide (`harmony.rs`, `take.rs`, `Command::Hum`)
 - [x] Harmony on the Sing screen, in Karaoke: choose Lead, Above or Below; switch for the guide; show the lead faintly and the moves; then tick the next two
