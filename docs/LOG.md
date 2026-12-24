@@ -4,6 +4,20 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Dub: correct a syllable count by hand
+
+**What:** the count beside each line is a key. It opens the words of the line, yours and the song's, each with its number of syllables. A click gives a word one more, a right click one less. The words are timed by the corrected numbers.
+
+**Why:** the count is a guess from the spelling, and singers stretch or swallow syllables ("fire", "every").
+
+**How:** a correction belongs to the word, not the line. It is kept per language, so it holds in every song and stays when the lyrics change. Set back to the guess, it is forgotten.
+
+**Checked:** tests for counting, timing, saving, and the keys on the screen. Pictures in Black and Dusk.
+
+**Failed on the way:** a test expected "fire" to be guessed as two; it is guessed as one.
+
+**Not tested:** right click on the screen; languages other than English.
+
 ### Recordings: safe when saving fails, and never twice
 
 **What was possible, and now is not:**

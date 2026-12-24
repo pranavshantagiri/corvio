@@ -35,7 +35,7 @@ PARTS = {
     "warm": "click:Start;wait:.2;click:Warm-up;wait:.2;click:Find range;wait:9;shot:{t}_range;click:Stop;wait:.1;"
             "click:Scales;wait:5;shot:{t}_scales;click:Stop;",
     "dub": f"open:{demo};click:Words;click:Dub;wait:.2;click:Your line 1;type:Bring it home to tea;key:Enter;wait:.2;"
-           "type:Slowly dine by the fire;wait:.2;shot:{t}_dub;click:Sing it;wait:.2;shot:{t}_dub_sing;",
+           "type:Slowly dine by the fire;wait:.2;click:6 / 5;wait:.2;shot:{t}_dub;click:Sing it;wait:.2;shot:{t}_dub_sing;",
     "learn": f"open:{demo};click:Sing;click:Learn;wait:.5;shot:{{t}}_learn;click:Recall;"
              "wait:.1;click:Slowly line by line;wait:.5;shot:{t}_recall;click:Whole line;wait:.1;click:slowly;click:line;"
              "wait:.1;shot:{t}_recall2;click:by;wait:.05;click:line;wait:.3;shot:{t}_recall3;",

@@ -26,6 +26,7 @@ pub struct Key {
     icon: Option<Icon>,
     on: Option<bool>,
     fill: Option<Color32>,
+    ink: Option<Color32>,
     min: Vec2,
 }
 
@@ -36,6 +37,7 @@ impl Key {
             icon: None,
             on: None,
             fill: None,
+            ink: None,
             min: Vec2::ZERO,
         }
     }
@@ -58,6 +60,12 @@ impl Key {
         self
     }
 
+    /// The colour of its text.
+    pub fn ink(mut self, c: Color32) -> Self {
+        self.ink = Some(c);
+        self
+    }
+
     pub fn min_size(mut self, v: Vec2) -> Self {
         self.min = v;
         self
@@ -72,7 +80,7 @@ impl Widget for Key {
         let ink = match (self.fill, lit) {
             (Some(f), _) => on(f),
             (None, true) => t.lit,
-            (None, false) => t.text,
+            (None, false) => self.ink.unwrap_or(t.text),
         };
         let height = ui.spacing().interact_size.y;
         let font = egui::TextStyle::Button.resolve(ui.style());

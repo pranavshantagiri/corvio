@@ -1,38 +1,81 @@
 //! Your own words to somebody else's tune: how many syllables they have,
 //! when each is sung, and how they are saved.
 
+use std::collections::BTreeMap;
+
 use super::sounds::{sounds, Kind, Language};
 use crate::practice::coach::WordTick;
 
-/// Syllables of each word, at least one. A guess from the spelling.
-fn syllables(text: &str, lang: Language) -> Vec<(String, usize)> {
+/// Syllables of words where the guess from the spelling was corrected.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Counts(BTreeMap<String, usize>);
+
+/// No word is sung on more than this.
+pub const MOST: usize = 9;
+
+impl Counts {
+    /// As saved: a word and its number on each line.
+    pub fn read(text: &str) -> Self {
+        let line = |l: &str| {
+            let (word, n) = l.rsplit_once(' ')?;
+            let n = n.parse().ok().filter(|n| (1..=MOST).contains(n))?;
+            Some((word.to_string(), n))
+        };
+        Self(text.lines().filter_map(line).collect())
+    }
+
+    pub fn write(&self) -> String {
+        self.0.iter().map(|(w, n)| format!("{w} {n}\n")).collect()
+    }
+
+    pub fn of(&self, word: &str, lang: Language) -> usize {
+        let own = self.0.get(&bare(word)).copied();
+        own.unwrap_or_else(|| guess(word, lang))
+    }
+
+    /// The guess itself needs no note.
+    pub fn set(&mut self, word: &str, n: usize, lang: Language) {
+        if n == guess(word, lang) {
+            self.0.remove(&bare(word));
+        } else {
+            self.0.insert(bare(word), n.clamp(1, MOST));
+        }
+    }
+}
+
+/// The word without what stands around it.
+fn bare(word: &str) -> String {
+    word.trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+}
+
+fn guess(word: &str, lang: Language) -> usize {
+    let sounds = sounds(word, lang);
+    let vowels = sounds.iter().filter(|s| s.1 == Kind::Vowel).count();
+    vowels.clamp(1, MOST)
+}
+
+/// Syllables of each word, at least one.
+pub fn syllables<'a>(text: &'a str, lang: Language, own: &Counts) -> Vec<(&'a str, usize)> {
     let words = text.split_whitespace();
     let words = words.filter(|w| w.chars().any(char::is_alphanumeric));
-    words
-        .map(|w| {
-            let vowels = sounds(w, lang)
-                .iter()
-                .filter(|s| s.1 == Kind::Vowel)
-                .count();
-            (w.to_string(), vowels.max(1))
-        })
-        .collect()
+    words.map(|w| (w, own.of(w, lang))).collect()
 }
 
 /// One line is too short to tell its language by, so say it.
-pub fn count(text: &str, lang: Language) -> usize {
-    syllables(text, lang).iter().map(|w| w.1).sum()
+pub fn count(text: &str, lang: Language, own: &Counts) -> usize {
+    syllables(text, lang, own).iter().map(|w| w.1).sum()
 }
 
 /// Give new words the times of the old ones. With as many syllables, each
 /// falls on the note of the one it replaces; otherwise they are spread evenly
 /// over the same stretch of singing.
-pub fn retime(old: &[WordTick], text: &str, lang: Language) -> Vec<WordTick> {
-    let new = syllables(text, lang);
+pub fn retime(old: &[WordTick], text: &str, lang: Language, own: &Counts) -> Vec<WordTick> {
+    let new = syllables(text, lang, own);
     // The time of every old syllable. Pauses between words stay pauses.
     let mut beats: Vec<(f64, f64)> = Vec::new();
     for w in old {
-        let n = count(&w.text, lang).max(1);
+        let n = count(&w.text, lang, own).max(1);
         let long = (w.end - w.start) / n as f64;
         beats.extend((0..n).map(|k| {
             let from = w.start + long * k as f64;
@@ -64,7 +107,7 @@ pub fn retime(old: &[WordTick], text: &str, lang: Language) -> Vec<WordTick> {
             WordTick {
                 start: at(from as f64 * part, false),
                 end: at(to as f64 * part, true),
-                text,
+                text: text.to_string(),
                 estimated: true,
                 sure: 1.0,
                 note: None,
@@ -108,17 +151,41 @@ mod tests {
 
     #[test]
     fn as_many_syllables_keep_every_time() {
+        let no = Counts::default();
         let old = [tick("Slowly", 1.0, 2.0), tick("line", 3.0, 3.5)];
-        let new = retime(&old, "Get up slowly", English);
-        assert_eq!(count("Slowly line", English), 3);
-        assert_eq!(count("Get up slowly", English), 4);
+        let new = retime(&old, "Get up slowly", English, &no);
+        assert_eq!(count("Slowly line", English, &no), 3);
+        assert_eq!(count("Get up slowly", English, &no), 4);
         // Four for three: still inside, in order, over the whole stretch.
         assert_eq!((new[0].start, new[2].end), (1.0, 3.5));
         assert!(new.windows(2).all(|w| w[0].end <= w[1].start + 1e-6));
-        let new = retime(&old, "Get up now!", English);
+        let new = retime(&old, "Get up now!", English, &no);
         let times: Vec<_> = new.iter().map(|w| (w.start, w.end)).collect();
         assert_eq!(times, [(1.0, 1.5), (1.5, 2.0), (3.0, 3.5)]);
-        assert!(retime(&old, " - ", English).is_empty() && retime(&[], "Hey", English).is_empty());
+        assert!(
+            retime(&old, " - ", English, &no).is_empty()
+                && retime(&[], "Hey", English, &no).is_empty()
+        );
+    }
+
+    #[test]
+    fn a_corrected_word_counts_everywhere() {
+        let mut own = Counts::default();
+        assert_eq!(count("by the fire", English, &own), 3);
+        own.set("Fire,", 2, English);
+        assert_eq!(count("by the FIRE!", English, &own), 4);
+        let old = [
+            tick("a", 0.0, 1.0),
+            tick("b", 1.0, 2.0),
+            tick("c", 2.0, 3.0),
+            tick("d", 5.0, 6.0),
+        ];
+        let new = retime(&old, "by the fire", English, &own);
+        assert_eq!((new[2].start, new[2].end), (2.0, 6.0));
+        assert_eq!(Counts::read(&own.write()), own);
+        own.set("fire", 1, English);
+        assert_eq!(own, Counts::default(), "back to the guess");
+        assert_eq!(Counts::read("fire 0\nx\n 3 y\n"), Counts::default());
     }
 
     #[test]

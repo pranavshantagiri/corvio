@@ -16,6 +16,11 @@ pub(super) struct Dub {
     /// The same with times, and what they were made from.
     words: Vec<WordTick>,
     made: Option<(u64, usize)>,
+    /// Corrected syllables, and the language they are of.
+    counts: dub::Counts,
+    counts_of: Option<sounds::Language>,
+    /// The line whose words are shown with their syllables.
+    counting: Option<usize>,
     /// Goes up with every change.
     edits: u64,
     /// The saved words could not be read, so they must not be written over.
@@ -109,6 +114,28 @@ impl App {
         sounds::language(lines.flat_map(|l| l.text.split_whitespace()))
     }
 
+    /// Have the corrected syllables of this language at hand.
+    fn read_counts(&mut self, lang: sounds::Language) {
+        if self.dub.counts_of == Some(lang) {
+            return;
+        }
+        let saved = self.store.as_ref();
+        let saved = saved.and_then(|st| st.setting(&format!("syllables_{lang:?}")).ok()?);
+        self.dub.counts = dub::Counts::read(&saved.unwrap_or_default());
+        self.dub.counts_of = Some(lang);
+    }
+
+    fn correct(&mut self, word: &str, n: usize, lang: sounds::Language) {
+        self.dub.counts.set(word, n, lang);
+        self.dub.edits += 1;
+        let text = self.dub.counts.write();
+        let saved = self.store.as_ref();
+        let saved = saved.map(|st| st.set_setting(&format!("syllables_{lang:?}"), &text));
+        if let Some(Err(e)) = saved {
+            self.status = format!("Could not save the syllables: {e}");
+        }
+    }
+
     pub(super) fn tick_dub(&mut self) {
         let waited = self
             .dub
@@ -122,11 +149,13 @@ impl App {
             return;
         }
         let lang = self.language();
+        self.read_counts(lang);
+        let counts = &self.dub.counts;
         let all = 0..self.lyrics.lines.len();
         let words = all.flat_map(|i| {
             let old = self.map.unit(i, i);
             match self.own_line(i) {
-                Some(l) => dub::retime(&old, l, lang),
+                Some(l) => dub::retime(&old, l, lang, counts),
                 None => old,
             }
         });
@@ -145,6 +174,9 @@ impl App {
         }
         let t = th();
         let lang = self.language();
+        self.read_counts(lang);
+        let counts = self.dub.counts.clone();
+        let mut correct = None;
         // Never shorter: there may be lines whose place is gone.
         let len = self.dub.lines.len().max(self.lyrics.lines.len());
         self.dub.lines.resize(len, String::new());
@@ -169,7 +201,10 @@ impl App {
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             ui.label(RichText::new(&l.text).color(color));
-                            let (want, have) = (dub::count(&l.text, lang), dub::count(own, lang));
+                            let (want, have) = (
+                                dub::count(&l.text, lang, &counts),
+                                dub::count(own, lang, &counts),
+                            );
                             ui.horizontal(|ui| {
                                 let edit = egui::TextEdit::singleline(own)
                                     .id(field(i))
@@ -196,10 +231,39 @@ impl App {
                                     h if h == want => t.you,
                                     _ => t.miss,
                                 };
-                                let text = RichText::new(format!("{have} / {want}")).color(c);
-                                ui.label(text)
+                                let open = self.dub.counting == Some(i);
+                                let text = format!("{have} / {want}");
+                                let r = ui
+                                    .add(Key::new(text).on(open).ink(c))
                                     .on_hover_text("Syllables, yours and the song's");
+                                if r.clicked() {
+                                    self.dub.counting = (!open).then_some(i);
+                                }
                             });
+                            if self.dub.counting == Some(i) {
+                                for (whose, text) in [("Yours", own.as_str()), ("Song", &l.text)] {
+                                    let words = dub::syllables(text, lang, &counts);
+                                    if words.is_empty() {
+                                        continue;
+                                    }
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(RichText::new(whose).weak());
+                                        for (word, n) in words {
+                                            let r = ui.key(&format!("{word}  {n}"));
+                                            let r = r.on_hover_text(
+                                                "Click: one more. Right click: one less",
+                                            );
+                                            if r.clicked() {
+                                                correct =
+                                                    Some((word.to_string(), n % dub::MOST + 1));
+                                            }
+                                            if r.secondary_clicked() && n > 1 {
+                                                correct = Some((word.to_string(), n - 1));
+                                            }
+                                        }
+                                    });
+                                }
+                            }
                         });
                     });
                     ui.add_space(8.0);
@@ -226,6 +290,9 @@ impl App {
                     }
                 }
             });
+        if let Some((word, n)) = correct {
+            self.correct(&word, n, lang);
+        }
         if let Some(i) = hear.filter(|&i| self.lyrics.span(i).is_some()) {
             self.selected = Some(i);
             self.loop_line = false;
@@ -331,6 +398,15 @@ mod tests {
         assert_eq!(first, "Bring");
         look.run("click:Dub;wait:0.1");
         assert!(look.shows("Sing it back to me"));
+        // Corrected once, a word counts so everywhere.
+        look.run("click:Words;click:Dub;wait:0.1;click:5 / 5;wait:0.1;click:home  1;wait:0.1");
+        assert!(look.shows("6 / 5") && look.shows("home  2"));
+        {
+            let mut app = look.app.state_mut().app();
+            app.load_dub();
+        }
+        look.run("wait:0.1");
+        assert!(look.shows("6 / 5"));
         // Other lyrics: one line more at the top, one gone.
         look.run("click:Words;wait:0.1");
         {

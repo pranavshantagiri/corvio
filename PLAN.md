@@ -128,7 +128,8 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Write the recording to the disk while singing, on a thread of its own: safe from a crash and a minimised window
 - [x] List the voices taken away in the last 7 days, to put them back
 - [x] Hear the earlier voices while recording a further one
-- [ ] Dub: video clips; correct a syllable count by hand
+- [x] Dub: correct a syllable count by hand
+- [ ] Dub: video clips
 
 ## Phase 7: Band (design 8, R9)
 - [ ] Rooms: one person opens a room, the others on the same Wi-Fi see it and join; no account
