@@ -322,6 +322,17 @@ fn plain(c: char, german: bool) -> char {
     }
 }
 
+/// A letter without its accent, for comparing.
+pub(crate) fn unaccented(c: char) -> char {
+    match c {
+        'ä' => 'a',
+        'ö' => 'o',
+        'ñ' => 'n',
+        'ç' => 'c',
+        c => plain(c, false),
+    }
+}
+
 fn is_vowel(c: char) -> bool {
     "aeiouäöüœæ".contains(c) || (!c.is_ascii_alphabetic() && c != 'ß' && c != 'ñ')
 }

@@ -114,7 +114,8 @@ Phases run one after another. A phase is finished when its check passes. Design 
 **Check:** a week as the only music player.
 
 ## Phase 6: Words, harmony, dubbing
-- [ ] Words: fill the gap, finish the line, pronunciation
+- [x] Words: fill the gap, finish the line (Recall in Learn)
+- [ ] Words: pronunciation
 - [ ] More lyrics sources, opt-in, after checking terms
 - [ ] Warm-up: vocal range finder that suggests a key; hold a note
 - [x] Harmony, in the core only: key, parts above and below, slips onto the lead, a score for each move, a hummed guide (`harmony.rs`, `take.rs`, `Command::Hum`)

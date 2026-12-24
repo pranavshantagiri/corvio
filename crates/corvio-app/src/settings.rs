@@ -67,6 +67,8 @@ pub struct Settings {
     pub voice_delay: f64,
     /// The exercise in Learn: the tune, or the timing.
     pub tune: bool,
+    /// Learn hides words instead of listening to you.
+    pub recall: bool,
     /// A pass goes on to the next line.
     pub auto_next: bool,
     /// Start each line at the slowest speed.
@@ -129,6 +131,7 @@ impl Default for Settings {
             run_up: 3.0,
             voice_delay: 0.0,
             tune: false,
+            recall: false,
             auto_next: true,
             slow_first: false,
             pass_score: 65.0,
@@ -196,6 +199,7 @@ impl Settings {
             ("run_up", Num(&mut self.run_up, 0.0, 10.0)),
             ("voice_delay", Num(&mut self.voice_delay, -0.5, 0.5)),
             ("tune", Yes(&mut self.tune)),
+            ("recall", Yes(&mut self.recall)),
             ("auto_next", Yes(&mut self.auto_next)),
             ("slow_first", Yes(&mut self.slow_first)),
             ("pass_score", Num(&mut self.pass_score, 30.0, 95.0)),

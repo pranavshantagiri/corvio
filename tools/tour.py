@@ -28,7 +28,9 @@ PARTS = {
     "sing": f"open:{demo};click:Sing;wait:4;shot:{{t}}_listen;click:Karaoke;wait:.3;"
             "click:Record;wait:11.5;shot:{t}_recording;click:Stop;wait:2;shot:{t}_take;click:Above;click:Guide;"
             "wait:.3;shot:{t}_above;",
-    "learn": f"open:{demo};click:Sing;click:Learn;wait:.5;shot:{{t}}_learn;",
+    "learn": f"open:{demo};click:Sing;click:Learn;wait:.5;shot:{{t}}_learn;click:Recall;"
+             "wait:.1;click:Slowly line by line;wait:.5;shot:{t}_recall;click:Whole line;wait:.1;click:slowly;click:line;"
+             "wait:.1;shot:{t}_recall2;click:by;wait:.05;click:line;wait:.3;shot:{t}_recall3;",
     "rest": f"open:{demo};click:Recordings;wait:.2;shot:{{t}}_recordings;click:Library;click:Songs;wait:.3;shot:{{t}}_songs_playing;click:Settings;wait:.3;shot:{{t}}_settings;"
             "click:Start;wait:.3;shot:{t}_start_song;",
     "small": f"size:820,560;open:{demo};click:Sing;click:Karaoke;wait:1;shot:{{t}}_small_sing;click:Player;wait:.3;"

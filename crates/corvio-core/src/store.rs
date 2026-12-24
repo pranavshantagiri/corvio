@@ -50,6 +50,8 @@ pub struct LineProgress {
 pub struct Lamps {
     pub timing: bool,
     pub tune: bool,
+    /// The words are known by heart. Not needed to have learned the line.
+    pub words: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -104,6 +106,7 @@ CREATE TABLE IF NOT EXISTS lamps (
     line_index INTEGER NOT NULL,
     timing     INTEGER NOT NULL DEFAULT 0,
     tune       INTEGER NOT NULL DEFAULT 0,
+    words      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (song_id, line_index)
 );
 CREATE TABLE IF NOT EXISTS cards (
@@ -191,6 +194,9 @@ impl Store {
                  UPDATE tracks SET modified = 0;
                  COMMIT;",
             )?;
+        }
+        if conn.prepare("SELECT words FROM lamps LIMIT 0").is_err() {
+            conn.execute_batch("ALTER TABLE lamps ADD COLUMN words INTEGER NOT NULL DEFAULT 0")?;
         }
         Ok(Self { conn })
     }
@@ -538,10 +544,22 @@ impl Store {
     // ---- exercises passed, line by line -----------------------------------
 
     pub fn light(&self, song: SongId, line: i64, focus: Focus) -> Result<()> {
-        let name = match focus {
-            Focus::Timing => "timing",
-            Focus::Tune => "tune",
-        };
+        self.light_as(
+            song,
+            line,
+            match focus {
+                Focus::Timing => "timing",
+                Focus::Tune => "tune",
+            },
+        )
+    }
+
+    /// The words of this line were filled in without help.
+    pub fn light_words(&self, song: SongId, line: i64) -> Result<()> {
+        self.light_as(song, line, "words")
+    }
+
+    fn light_as(&self, song: SongId, line: i64, name: &str) -> Result<()> {
         self.conn.execute(
             &format!(
                 "INSERT INTO lamps (song_id, line_index, {name}) VALUES (?1, ?2, 1)
@@ -553,11 +571,18 @@ impl Store {
     }
 
     pub fn lamps(&self, song: SongId) -> Result<HashMap<i64, Lamps>> {
-        let ask = "SELECT line_index, timing, tune FROM lamps WHERE song_id = ?1";
+        let ask = "SELECT line_index, timing, tune, words FROM lamps WHERE song_id = ?1";
         let mut stmt = self.conn.prepare(ask)?;
         let rows = stmt.query_map([song], |r| {
-            let (timing, tune) = (r.get(1)?, r.get(2)?);
-            Ok((r.get(0)?, Lamps { timing, tune }))
+            let (timing, tune, words) = (r.get(1)?, r.get(2)?, r.get(3)?);
+            Ok((
+                r.get(0)?,
+                Lamps {
+                    timing,
+                    tune,
+                    words,
+                },
+            ))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }

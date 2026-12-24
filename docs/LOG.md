@@ -4,6 +4,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Recall: fill in the hidden words
+
+**What:** a third exercise in Learn. Words of the line are hidden: every third one, then the second half, then the whole line. Type the next word or click it among a few others; the line is played when it is complete. A line done without help or mistakes goes on to the harder kind, and after the whole line its Recall lamp lights. "Show word" gives one away. The lyrics list hides the line you are on. Capitals, accents and punctuation do not matter, and one slip in a word of five letters or more is forgiven.
+
+**Why:** Phase 6, learning the words. It needs no microphone, and works for lyrics without times.
+
+**Checked:** hiding, comparing and choosing words by tests, and one line filled in by clicks on the screen. Typing on the screen only by the same code, not by a test. The other lamps and a line's review dates do not change.
+
+**Not done:** pronunciation. Languages written without spaces count as one word a line.
+
 ### A start screen, and a play strip on every screen
 
 **What:** Start is a screen of its own. Choose where songs open (Player, Karaoke or Learn), then a file, a recent song or an album by its cover. Screens without a player have one row at the bottom to play, move and turn up the song. Learn gives the board the space its settings took, with words as large as fit. The Player has larger lyrics with the current line in colour, and the bars beside the buttons. The equaliser has a scale, values and four curves, and goes grey when off. The song list shows covers and marks the song that plays. Small windows show more of the notes.

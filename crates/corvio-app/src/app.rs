@@ -43,6 +43,7 @@ mod library;
 mod options;
 pub mod panes;
 mod player;
+mod recall;
 mod screen;
 mod sing;
 use sing::{Finished, Singing, SongMap, Way};
@@ -239,6 +240,7 @@ pub struct App {
     listed_line: Option<usize>,
     /// Nothing but the lyrics, over the whole screen.
     big_lyrics: bool,
+    recall: recall::Recall,
     /// The part to sing in Karaoke, and whether it is hummed along.
     part: corvio_core::practice::harmony::Part,
     hum: bool,
@@ -530,6 +532,7 @@ impl App {
             checking: None,
             listed_line: None,
             big_lyrics: false,
+            recall: Default::default(),
             part: Default::default(),
             hum: false,
             hummed: None,
@@ -1302,6 +1305,7 @@ impl App {
     }
 
     fn start_practice(&mut self, lines: (usize, usize)) {
+        self.set.recall = false;
         self.stop_singing();
         self.leave_take();
         self.tab = Tab::Practice;

@@ -112,11 +112,13 @@ impl App {
                 let lit = |f: fn(&Lamps) -> bool| self.lamps.values().filter(|l| f(l)).count();
                 let way = self.way;
                 let (timing, tune) = (lit(|l| l.timing), lit(|l| l.tune));
+                let (recall, known) = (self.recalling(), lit(|l| l.words));
                 section(
                     ui,
                     "Lyrics",
                     |ui| {
                         let text = match way {
+                            Way::Learn if recall => format!("Recall {known}/{n}"),
                             Way::Learn => format!("Timing {timing}/{n}   Tune {tune}/{n}"),
                             _ => n.to_string(),
                         };
@@ -142,8 +144,9 @@ impl App {
         let mut picked = Opening::default();
         if self.set.crovious {
             // In a simple theme he is bigger, with the moon behind him.
+            let part = if self.recent.is_empty() { 0.36 } else { 0.24 };
             let tall = if th().simple {
-                (ui.available_height() * 0.36).clamp(118.0, 250.0)
+                (ui.available_height() * part).clamp(118.0, 250.0)
             } else {
                 118.0
             };
@@ -522,6 +525,7 @@ impl App {
             let options = !simple || self.learn_extras;
             let mut below = match (&self.practice, options) {
                 (Some(_), _) => 76.0,
+                _ if self.set.recall => 92.0,
                 (_, true) => 150.0,
                 _ => 92.0,
             };
@@ -539,6 +543,9 @@ impl App {
             (ui.available_height() - words - 54.0).clamp(70.0, 620.0)
         };
         let title = match self.lane.unit {
+            _ if self.recalling() => {
+                format!("Line {}", self.selected.unwrap_or(0) + 1)
+            }
             Some((a, _)) if learn => format!("Line {}", a + 1),
             _ if learn => "Line".into(),
             _ => "Melody".into(),
@@ -560,7 +567,9 @@ impl App {
             },
             |ui| {
                 let size = Vec2::new(ui.available_width(), height);
-                if learn {
+                if self.recalling() {
+                    self.recall_board(ui, size);
+                } else if learn {
                     self.coach_lane(ui, size);
                 } else {
                     self.melody_lane(ui, size);
@@ -995,9 +1004,9 @@ impl App {
                 self.status = "Practice stopped".into();
             }
         } else {
-            let mut more = self.learn_extras;
+            let (mut more, recall) = (self.learn_extras, self.set.recall);
             let options = |ui: &mut egui::Ui| {
-                if th().simple {
+                if th().simple && !recall {
                     ui.switch(&mut more, "Options");
                 }
             };
@@ -1034,7 +1043,7 @@ impl App {
     }
 
     fn coach_options(&mut self, ui: &mut egui::Ui) {
-        if !self.lyrics.is_synced() {
+        if !self.lyrics.is_synced() && !self.set.recall {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Lyrics have no times").weak());
                 let any = !self.lyrics.lines.is_empty();
@@ -1046,14 +1055,26 @@ impl App {
         }
         let i = self.selected.unwrap_or(0);
         ui.horizontal_wrapped(|ui| {
-            let size = Vec2::new(110.0, 32.0);
+            let size = Vec2::new(if self.set.recall { 80.0 } else { 98.0 }, 32.0);
+            let recall = self.set.recall;
             for (tune, name) in [(false, "Timing"), (true, "Tune")] {
-                let k = Key::new(name).on(self.set.tune == tune).min_size(size);
-                if ui.add(k).clicked() {
+                let on = !recall && self.set.tune == tune;
+                if ui.add(Key::new(name).on(on).min_size(size)).clicked() {
                     self.set.tune = tune;
+                    self.set.recall = false;
                 }
             }
+            if ui
+                .add(Key::new("Recall").on(recall).min_size(size))
+                .clicked()
+            {
+                self.set.recall = true;
+                self.send(Command::Pause);
+            }
             ui.add_space(10.0);
+            if recall {
+                return self.recall_keys(ui, size);
+            }
             let start = if self.practice_order == PracticeOrder::Sequential {
                 format!("Start line {}", i + 1)
             } else {
@@ -1096,6 +1117,9 @@ impl App {
             if !self.learn_extras {
                 return;
             }
+        }
+        if self.set.recall {
+            return;
         }
         let wide = ui.available_width() > 780.0;
         egui::Grid::new("coach_options")
@@ -1433,8 +1457,10 @@ impl App {
                     let on = self.selected == Some(i);
                     let color = if now == Some(i) { t.song } else { t.text };
                     let width = ui.available_width() - 4.0;
+                    let secret = self.is_secret(i);
+                    let text = if secret { "____" } else { &l.text };
                     let galley = ui.painter().layout(
-                        l.text.clone(),
+                        text.into(),
                         widgets::lyric_font(self.set.list_size as f32),
                         color,
                         width - 66.0,
@@ -1448,7 +1474,7 @@ impl App {
                             egui::WidgetType::SelectableLabel,
                             true,
                             on,
-                            &l.text,
+                            text,
                         )
                     });
                     widgets::row_back(ui, rect, i, on, r.hovered() || r.has_focus());
@@ -1466,12 +1492,17 @@ impl App {
                         if has_words(&l.text) {
                             let lit = self.lamps.get(&(i as i64)).copied().unwrap_or_default();
                             let at = rect.right_center() - Vec2::new(12.0, 0.0);
-                            widgets::lamp(p, at - Vec2::new(14.0, 0.0), lit.timing);
-                            widgets::lamp(p, at, lit.tune);
+                            if self.set.recall {
+                                widgets::lamp(p, at, lit.words);
+                            } else {
+                                widgets::lamp(p, at - Vec2::new(14.0, 0.0), lit.timing);
+                                widgets::lamp(p, at, lit.tune);
+                            }
                             r.clone().on_hover_ui(|ui| {
                                 let on = |x| if x { "passed" } else { "to do" };
                                 ui.label(format!("Timing {}", on(lit.timing)));
                                 ui.label(format!("Tune {}", on(lit.tune)));
+                                ui.label(format!("Recall {}", on(lit.words)));
                             });
                         }
                     } else if let Some(s) = score {
