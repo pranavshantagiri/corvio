@@ -43,6 +43,9 @@ pub(super) struct Singing {
     pub(super) trace: Vec<Point>,
     pub(super) start: f64,
     pub(super) speed: f64,
+    pub(super) key: i32,
+    /// A further voice, not in place of the one shown.
+    pub(super) add: bool,
     pub(super) started: std::time::Instant,
     /// Seconds recorded minus seconds played, sampled every frame.
     pub(super) lead: Vec<f64>,
@@ -63,14 +66,17 @@ pub(super) struct Finished {
     pub(super) moves: Vec<Move>,
     /// The part that was sung.
     pub(super) part: Part,
-    pub(super) mix: Option<SharedTrack>,
     pub(super) rx: Option<Receiver<Analysis>>,
-    pub(super) saved: Option<PathBuf>,
+    pub(super) name: String,
+    pub(super) volume: f32,
+    pub(super) mute: bool,
+    /// What was added by hand to the delay of the voice, in seconds.
+    pub(super) delay: f64,
     /// The take before its last retake.
     pub(super) before: Option<Take>,
 }
 
-type Analysis = (Vec<Point>, Vec<LineScore>, Vec<Move>, SharedTrack);
+type Analysis = (Vec<Point>, Vec<LineScore>, Vec<Move>);
 
 /// The microphone's own delay, which can't be measured, in seconds. The
 /// playback delay is already in the clock.
@@ -121,12 +127,6 @@ pub(super) fn free_name(title: &str, what: &str, ending: &str) -> PathBuf {
         .unwrap()
 }
 
-impl Finished {
-    pub(super) fn end(&self) -> f64 {
-        self.take.end
-    }
-}
-
 impl Singing {
     pub(super) fn silent(&self) -> bool {
         self.rec.is_empty() && self.started.elapsed() > Duration::from_millis(1500)
@@ -156,7 +156,7 @@ impl App {
             notes_rx: Some(rx),
             ..Default::default()
         };
-        self.finished_take = None;
+        self.voices = Default::default();
         self.hearing_take = false;
     }
 
@@ -252,20 +252,32 @@ impl App {
 
     // ---- singing along -------------------------------------------------------------
 
-    pub(super) fn start_singing(&mut self, from: f64) {
+    /// Record from here on: a further voice, or in place of the one shown.
+    pub(super) fn sing_from(&mut self, from: f64, add: bool) {
         let Some(duration) = self.song.as_ref().map(|s| s.duration) else {
             return;
         };
-        if self.record(from.max(0.0), duration, self.speed) {
-            self.finished_take = None;
+        // Voices heard together were sung at one speed and in one key.
+        let fixed = self.voices.pace();
+        let fixed = fixed.filter(|_| add || self.voices.all.len() > 1);
+        let (speed, key) = fixed.unwrap_or((self.speed, self.pitch));
+        if self.record(from.max(0.0), duration, speed) {
+            self.send(Command::SetPitch(key as f64));
+            if let Some(s) = &mut self.singing {
+                (s.key, s.add) = (key, add);
+            }
             self.status = "Recording. Use headphones.".into();
         }
+    }
+
+    pub(super) fn start_singing(&mut self, from: f64) {
+        self.sing_from(from, false);
     }
 
     /// The song time of line `i` in the finished take, if it is all there.
     /// Starts a touch early, as singers do, and leaves room for the next.
     pub(super) fn retakeable(&self, i: usize) -> Option<(f64, f64)> {
-        let t = &self.finished_take.as_ref()?.take;
+        let t = &self.voices.get()?.take;
         let (a, b) = self.lyrics.span(i)?;
         let (from, to) = (a - 0.15, b - 0.15);
         (to > from + 0.3 && from >= t.start - 0.2 && to <= t.end + 0.1).then_some((from, to))
@@ -277,17 +289,14 @@ impl App {
         let Some((from, to)) = self.retakeable(i) else {
             return;
         };
-        let Some((speed, key)) = self
-            .finished_take
-            .as_ref()
-            .map(|f| (f.take.speed, f.take.key))
-        else {
+        let Some((speed, key)) = self.voices.pace() else {
             return;
         };
         let start = (from - self.set.run_up.max(1.0) * speed).max(0.0);
         if self.record(start, to + 0.15, speed) {
             self.send(Command::SetPitch(key as f64));
             if let Some(s) = &mut self.singing {
+                s.key = key;
                 s.retake = Some((i, from, to));
             }
             self.selected = Some(i);
@@ -298,7 +307,7 @@ impl App {
     /// Put the last retake back as it was.
     pub(super) fn undo_retake(&mut self) {
         self.leave_take();
-        if let Some(f) = &mut self.finished_take {
+        if let Some(f) = self.voices.get_mut() {
             if let Some(old) = f.before.take() {
                 f.take = old;
                 self.analyse_take();
@@ -338,6 +347,8 @@ impl App {
             trace: Vec::new(),
             start,
             speed,
+            key: self.pitch,
+            add: false,
             started: std::time::Instant::now(),
             lead: Vec::new(),
             seen,
@@ -378,27 +389,13 @@ impl App {
         if ended {
             self.stop_singing();
         }
-        let done = self
-            .finished_take
-            .as_ref()
-            .and_then(|f| f.rx.as_ref()?.try_recv().ok());
-        if let (Some((trace, lines, moves, mix)), Some(f)) = (done, &mut self.finished_take) {
-            f.trace = trace;
-            f.lines = lines;
-            f.moves = moves;
-            f.mix = Some(mix.clone());
-            f.rx = None;
-            if self.hearing_take {
-                // Re-timed while listening: carry on with the new version.
-                if let Some(e) = &mut self.engine {
-                    let at = e.status().position();
-                    e.load(mix);
-                    self.hummed = None;
-                    e.send(Command::Seek(at));
-                    e.send(Command::Play);
-                }
+        for f in &mut self.voices.all {
+            if let Some(done) = f.rx.as_ref().and_then(|r| r.try_recv().ok()) {
+                (f.trace, f.lines, f.moves) = done;
+                f.rx = None;
             }
         }
+        self.take_in_mix();
     }
 
     /// Score each line from the live pitch as soon as it is over. The final
@@ -420,7 +417,7 @@ impl App {
             start: s.start,
             end: pos,
             speed: s.speed,
-            key: self.pitch,
+            key: s.key,
             shift: 0.0,
         };
         let spans: Vec<_> = self
@@ -443,16 +440,21 @@ impl App {
         let lead = s.lead.get(s.lead.len() / 2).copied().unwrap_or(0.0);
         let sr = s.mic.sample_rate();
         self.mic = Some(s.mic);
-        let shift = lead + MIC_DELAY + self.set.voice_delay;
+        // Back from the speed and key of the other voices.
+        self.send(Command::SetSpeed(self.speed));
+        self.send(Command::SetPitch(self.pitch as f64));
+        let mut delay = self.set.voice_delay;
+        if let (Some(_), Some(f)) = (&s.retake, self.voices.get()) {
+            delay = f.delay;
+        }
+        let shift = lead + MIC_DELAY + delay;
         if let Some((line, from, to)) = s.retake {
-            self.send(Command::SetSpeed(self.speed));
-            self.send(Command::SetPitch(self.pitch as f64));
             // Stopped before the end: keep the old line.
             if end < to - 0.1 {
                 self.status = format!("Line {} kept as it was", line + 1);
                 return;
             }
-            if let Some(f) = &mut self.finished_take {
+            if let Some(f) = self.voices.get_mut() {
                 let new = Take {
                     voice: Arc::new(s.rec),
                     voice_sr: sr,
@@ -474,40 +476,42 @@ impl App {
             self.status = "Too short to keep.".into();
             return;
         }
-        self.finished_take = Some(Finished {
+        let new = Finished {
             take: Take {
                 voice: Arc::new(s.rec),
                 voice_sr: sr,
                 start: s.start,
                 end,
                 speed: s.speed,
-                key: self.pitch,
+                key: s.key,
                 shift,
             },
             trace: s.trace,
             lines: Vec::new(),
             moves: Vec::new(),
             part: self.part,
-            mix: None,
             rx: None,
-            saved: None,
+            name: String::new(),
+            volume: 1.0,
+            mute: false,
+            delay,
             before: None,
-        });
+        };
+        self.voices.put(new, s.add);
         self.analyse_take();
         self.status = "Take finished".into();
     }
 
     pub(super) fn analyse_take(&mut self) {
-        let (Some(f), Some(song)) = (&mut self.finished_take, &self.song) else {
+        let Some(f) = self.voices.get_mut() else {
             return;
         };
         let (tx, rx) = channel();
-        let (t, part, track) = (f.take.clone(), f.part, song.track.clone());
+        let (t, part) = (f.take.clone(), f.part);
         let (notes, lead) = (self.map.part(part).to_vec(), self.map.notes.clone());
         let spans: Vec<_> = (0..self.lyrics.lines.len())
             .map(|i| self.lyrics.span(i).unwrap_or((-1.0, -1.0)))
             .collect();
-        let quiet = song.karaoke_ok;
         std::thread::spawn(move || {
             let pitch = t.pitch();
             let mut lines = t.score(&pitch, &notes, &spans);
@@ -515,20 +519,14 @@ impl App {
                 t.find_slips(&pitch, &notes, &lead, &spans, &mut lines);
             }
             let moves = t.moves(&pitch, &notes);
-            // Your own voice over the quiet-singer version, where there is one.
-            let mix = Arc::new(if quiet {
-                t.mix(&karaoke::make_karaoke(&track.original).0)
-            } else {
-                t.mix(&track.original)
-            });
-            let _ = tx.send((pitch, lines, moves, mix));
+            let _ = tx.send((pitch, lines, moves));
         });
         f.rx = Some(rx);
-        f.saved = None;
+        self.mix_voices();
     }
 
     pub(super) fn hear_take(&mut self, from: f64) {
-        let Some(mix) = self.finished_take.as_ref().and_then(|f| f.mix.clone()) else {
+        let Some(mix) = self.voices.mix.as_ref().map(|m| m.track.clone()) else {
             return;
         };
         if !self.hearing_take {
@@ -604,28 +602,8 @@ impl App {
 
     /// Song time and speed of the recording being played back, if any.
     pub(super) fn take_clock(&self) -> Option<(f64, f64)> {
-        let f = self.finished_take.as_ref().filter(|_| self.hearing_take)?;
-        Some((f.take.start, f.take.speed))
-    }
-
-    pub(super) fn save_take(&mut self) {
-        let (Some(f), Some(song)) = (&mut self.finished_take, &self.song) else {
-            return;
-        };
-        let Some(mix) = &f.mix else { return };
-        let dir = recordings_dir();
-        let path = free_name(&song.title, "take", "wav");
-        let res = std::fs::create_dir_all(&dir)
-            .map_err(Into::into)
-            .and_then(|()| take::write_wav(&path, &mix.original));
-        self.status = match res {
-            Ok(()) => {
-                let s = format!("Saved {}", path.display());
-                f.saved = Some(path);
-                s
-            }
-            Err(e) => format!("Could not save the recording: {e}"),
-        };
+        let mix = self.voices.mix.as_ref().filter(|_| self.hearing_take)?;
+        Some((mix.start, mix.speed))
     }
 
     /// What Space and the big button do.

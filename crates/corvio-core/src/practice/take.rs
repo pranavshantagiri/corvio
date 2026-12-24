@@ -418,61 +418,79 @@ impl Take {
         }
     }
 
-    /// Render the take in real time. `original` of the result is voice plus
-    /// `backing`; `karaoke` is the voice alone, so the player can switch
-    /// between them while playing.
-    pub fn mix(&self, backing: &AudioBuffer) -> Track {
-        let sr = backing.sample_rate;
-        let (a, b) = (
-            backing.secs_to_frame(self.start),
-            backing.secs_to_frame(self.end),
-        );
-        let ratio = 2f64.powf(self.key as f64 / 12.0);
-        let part = AudioBuffer::new(
-            sr,
-            backing.channels.iter().map(|c| c[a..b].to_vec()).collect(),
-        );
-        let part = if (self.speed - 1.0).abs() > 1e-6 || self.key != 0 {
-            wsola::stretch(&part, self.speed / ratio)
-        } else {
-            part
-        };
-        let n = (part.len() as f64 / ratio) as usize;
+    /// The take over `song`, alone. See [`sum`].
+    pub fn mix(&self, song: &AudioBuffer) -> Track {
+        let bed = backing(song, self.start, self.end, self.speed, self.key);
+        sum(&bed, self.start, &[(self.clone(), 1.0)])
+    }
+}
 
-        // Bring the voice to a steady level whatever the microphone gain is.
-        let mut loud: Vec<f32> = self.voice.iter().step_by(17).map(|x| x.abs()).collect();
+/// `song` from `start` to `end` as the singer heard it: at this speed and in
+/// this key, in real time. Slow.
+pub fn backing(song: &AudioBuffer, start: f64, end: f64, speed: f64, key: i32) -> AudioBuffer {
+    let sr = song.sample_rate;
+    let (a, b) = (song.secs_to_frame(start), song.secs_to_frame(end));
+    let part = song.channels.iter().map(|c| c[a..b].to_vec()).collect();
+    let part = AudioBuffer::new(sr, part);
+    if (speed - 1.0).abs() < 1e-6 && key == 0 {
+        return part;
+    }
+    let ratio = 2f64.powf(key as f64 / 12.0);
+    let part = wsola::stretch(&part, speed / ratio);
+    let n = (part.len() as f64 / ratio) as usize;
+    let channels = part.channels.iter();
+    let channels = channels.map(|c| (0..n).map(|i| between(c, i as f64 * ratio)).collect());
+    AudioBuffer::new(sr, channels.collect())
+}
+
+/// The sample at `pos`, between two others if need be; silence outside.
+fn between(x: &[f32], pos: f64) -> f32 {
+    if pos < 0.0 {
+        return 0.0;
+    }
+    let (i, f) = (pos as usize, pos.fract() as f32);
+    match (x.get(i), x.get(i + 1)) {
+        (Some(p), Some(q)) => p + (q - p) * f,
+        _ => 0.0,
+    }
+}
+
+/// Voices, each this loud, over a [`backing`] that begins at `start`. All were
+/// sung at its speed and key. `original` of the result is everything; without
+/// the singer it is the voices alone, so the player can switch between them
+/// while playing.
+pub fn sum(backing: &AudioBuffer, start: f64, voices: &[(Take, f32)]) -> Track {
+    let (sr, n) = (backing.sample_rate, backing.len());
+    let mut alone = vec![0f32; n];
+    for (t, volume) in voices.iter().filter(|v| v.1 > 0.0) {
+        // Bring it to a steady level whatever the microphone gain is.
+        let mut loud: Vec<f32> = t.voice.iter().step_by(17).map(|x| x.abs()).collect();
         loud.sort_by(f32::total_cmp);
         let p98 = loud.get(loud.len() * 98 / 100).copied().unwrap_or(0.0);
-        let gain = (0.45 / p98.max(1e-4)).min(12.0);
-        let at = |x: &[f32], pos: f64| -> f32 {
-            if pos < 0.0 {
-                return 0.0;
-            }
-            let (i, f) = (pos as usize, pos.fract() as f32);
-            match (x.get(i), x.get(i + 1)) {
-                (Some(p), Some(q)) => p + (q - p) * f,
-                _ => 0.0,
-            }
-        };
-        let step = self.voice_sr as f64 / sr as f64;
-        let first = self.shift * self.voice_sr as f64;
-        let voice: Vec<f32> = (0..n)
-            .map(|i| at(&self.voice, first + i as f64 * step) * gain)
-            .collect();
-        let both = part
-            .channels
-            .iter()
-            .map(|c| {
-                (0..n)
-                    .map(|i| (at(c, i as f64 * ratio) * 0.6 + voice[i]).clamp(-1.0, 1.0))
-                    .collect()
-            })
-            .collect();
-        Track::new(
-            AudioBuffer::new(sr, both),
-            Quiet::Other(AudioBuffer::mono(sr, voice)),
-        )
+        let gain = (0.45 / p98.max(1e-4)).min(12.0) * volume;
+        let step = t.voice_sr as f64 / sr as f64;
+        let first = (t.shift - (t.start - start) / t.speed) * t.voice_sr as f64;
+        // What was recorded before its start is not part of it.
+        let from = ((t.start - start) / t.speed * sr as f64).max(0.0) as usize;
+        for (i, x) in alone.iter_mut().enumerate().skip(from) {
+            *x += between(&t.voice, first + i as f64 * step) * gain;
+        }
     }
+    let mut both: Vec<Vec<f32>> = backing
+        .channels
+        .iter()
+        .map(|c| c.iter().zip(&alone).map(|(b, v)| b * 0.6 + v).collect())
+        .collect();
+    // Turned down as a whole when too loud, not cut off at the top.
+    let all = both.iter().flatten().chain(&alone);
+    let peak = all.fold(1f32, |m, x| m.max(x.abs()));
+    for x in both.iter_mut().flatten().chain(&mut alone) {
+        *x /= peak;
+    }
+    Track::new(
+        AudioBuffer::new(sr, both),
+        Quiet::Other(AudioBuffer::mono(sr, alone)),
+    )
 }
 
 /// Save as 16-bit WAV.
@@ -623,6 +641,39 @@ mod tests {
             panic!()
         };
         assert!(alone.channels[0].iter().any(|x| x.abs() > 0.3));
+    }
+
+    /// Voices that begin at different places, all heard where they were sung.
+    #[test]
+    fn several_voices_line_up() {
+        let sr = 8000u32;
+        // A click one second into the song, for each.
+        let click = |start: f64, shift: f64| {
+            let mut x = vec![0f32; sr as usize * 3];
+            x[((1.0 - start) / 0.5 * sr as f64 + shift * sr as f64) as usize] = 0.04;
+            let mut t = take(x, sr, shift, 0.5);
+            (t.start, t.end) = (start, start + 1.0);
+            t
+        };
+        let voices = [(click(0.5, 0.1), 1.0), (click(0.25, 0.0), 1.0)];
+        let song = AudioBuffer::new(sr, vec![vec![0.0; sr as usize * 4]; 2]);
+        let bed = backing(&song, 0.25, 1.5, 0.5, 0);
+        assert!((bed.duration_secs() - 2.5).abs() < 0.05);
+        let heard = |voices: &[(Take, f32)]| {
+            let m = sum(&bed, 0.25, voices);
+            let x = m.original.channels[0].clone();
+            let loud = |i: &usize| x[*i].abs() > 0.05;
+            ((0..x.len()).filter(loud).collect::<Vec<_>>(), x)
+        };
+        let (at, x) = heard(&voices);
+        assert!(
+            at.iter().all(|i| i.abs_diff(sr as usize * 3 / 2) < 3),
+            "{at:?}"
+        );
+        assert!(!at.is_empty() && x.iter().all(|v| v.abs() <= 1.0));
+        let (one, _) = heard(&[voices[0].clone(), (voices[1].0.clone(), 0.0)]);
+        assert!(!one.is_empty(), "the other is only muted");
+        assert!(heard(&[(voices[0].0.clone(), 0.0)]).0.is_empty());
     }
 
     /// Moves from C4 to E4 in different ways.

@@ -123,7 +123,10 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Harmony (R11): find the key, build a part a third above or below, sing it alone and then against the lead
 - [x] Your voice as a line over the part's notes; score each note and each move from one note to the next (how clean the slide is, and whether it lands)
 - [x] Dub: your own words with the song's times, sung in Karaoke; subtitles
-- [ ] Dub: several voices mixed; video clips; correct a syllable count by hand
+- [x] Several voices of yours over one backing: name, mute, volume, delay, delete, one WAV
+- [ ] Keep the voices of a song when another is opened or Corvio is closed
+- [ ] Hear the earlier voices while recording a further one
+- [ ] Dub: video clips; correct a syllable count by hand
 
 ## Phase 7: Band (design 8, R9)
 - [ ] Rooms: one person opens a room, the others on the same Wi-Fi see it and join; no account

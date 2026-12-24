@@ -617,7 +617,7 @@ impl App {
                 ("Recording".into(), t.you)
             };
         }
-        let text = match (&self.finished_take, &self.checking) {
+        let text = match (self.voices.get(), &self.checking) {
             (_, Some(_)) => "Microphone on",
             (Some(f), _) if f.rx.is_some() => "Scoring",
             (Some(f), _) if f.lines.is_empty() => "No full line to score",
@@ -666,14 +666,14 @@ impl App {
     /// The song's melody scrolling by, with your pitch drawn over it.
     fn melody_lane(&mut self, ui: &mut egui::Ui, size: Vec2) {
         let pos = self.position_secs();
-        let trace: &[Point] = match (&self.singing, &self.finished_take) {
+        let trace: &[Point] = match (&self.singing, self.voices.get()) {
             (Some(s), _) => &s.trace,
             (None, Some(f)) if self.way == Way::Along => &f.trace,
             _ => &[],
         };
         let key = self
-            .finished_take
-            .as_ref()
+            .voices
+            .get()
             .filter(|_| self.hearing_take)
             .map_or(self.pitch, |f| f.take.key);
         let live = match (&self.singing, &self.checking) {
@@ -697,7 +697,7 @@ impl App {
                 } else {
                     &self.map.notes
                 },
-                moves: match &self.finished_take {
+                moves: match self.voices.get() {
                     Some(f)
                         if self.singing.is_none() && !trace.is_empty() && f.part == self.part =>
                     {
@@ -746,7 +746,7 @@ impl App {
 
     /// Looking at a take: the notes get the room the words give up.
     fn take_shown(&self) -> bool {
-        self.way == Way::Along && self.finished_take.is_some() && self.singing.is_none()
+        self.way == Way::Along && !self.voices.all.is_empty() && self.singing.is_none()
     }
 
     /// The line being sung, large, and the one after it.
@@ -824,7 +824,7 @@ impl App {
     }
 
     fn take_panel(&mut self, ui: &mut egui::Ui) {
-        let Some(f) = &self.finished_take else { return };
+        let Some(f) = self.voices.get() else { return };
         if self.singing.is_some() {
             return;
         }
@@ -834,7 +834,7 @@ impl App {
             .iter()
             .min_by(|a, b| a.score.total_cmp(&b.score))
             .copied();
-        let (ready, saved, start) = (f.mix.is_some(), f.saved.is_some(), f.take.start);
+        let (ready, saved, start) = (self.voices.mix.is_some(), self.voices.saved, f.take.start);
         let average = f.lines.iter().map(|l| l.score).sum::<f32>() / f.lines.len().max(1) as f32;
         let mut hear = None;
         let name = match f.part {
@@ -846,12 +846,23 @@ impl App {
         let moves = (!f.moves.is_empty())
             .then(|| f.moves.iter().map(|m| m.score).sum::<f32>() / f.moves.len() as f32);
         let undo = f.before.is_some();
+        let (delay, sure) = (f.delay, self.voices.ready());
+        let several = self.voices.all.len() > 1;
+        let room = self.voices.all.len() < voices::MOST;
+        let gone = self.voices.undo_name();
+        let (mut add, mut restore) = (false, false);
+        let mut open = self.voices_open;
+        let rows = several && (open || !th().simple);
         let chosen = self.selected.filter(|&i| self.retakeable(i).is_some());
         let (mut drill, mut again, mut back) = (None, None, false);
         section(
             ui,
             "Take",
-            |_| {},
+            |ui| {
+                if several && th().simple {
+                    ui.switch(&mut open, "Voices");
+                }
+            },
             |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.set_min_height(32.0);
@@ -876,7 +887,11 @@ impl App {
                     }
                     solo = ui.switch(&mut self.only_me, "Voice only").changed();
                     let k = Key::new(if saved { "Saved" } else { "Save WAV" });
-                    save = ui.add_enabled(ready && !saved, k).clicked();
+                    save = ui.add_enabled(sure && !saved, k).clicked();
+                    add = ui.add_enabled(room, Key::new("Add voice")).clicked();
+                    if let Some(name) = gone {
+                        restore = ui.key(name).clicked();
+                    }
                     let low = worst.filter(|w| w.score < 80.0).map(|w| w.line);
                     if let Some(i) = chosen.or(low) {
                         if ui.key(format!("Learn line {}", i + 1)).clicked() {
@@ -895,14 +910,19 @@ impl App {
                     if ui.key("-").on_hover_text("Voice sounds early").clicked() {
                         nudge = -0.03;
                     }
-                    ui.label(format!("{:+.0} ms", self.set.voice_delay * 1000.0));
+                    ui.label(format!("{:+.0} ms", delay * 1000.0));
                     if ui.key("+").on_hover_text("Voice sounds late").clicked() {
                         nudge = 0.03;
                     }
                 });
+                if rows {
+                    ui.add_space(4.0);
+                    self.voice_rows(ui);
+                }
             },
         );
         ui.add_space(6.0);
+        self.voices_open = open;
         if solo && self.hearing_take {
             let v = if self.only_me {
                 VocalMode::Karaoke
@@ -922,8 +942,13 @@ impl App {
             self.save_take();
         }
         if nudge != 0.0 {
-            self.set.voice_delay = (self.set.voice_delay + nudge).clamp(-0.5, 0.5);
-            if let Some(f) = &mut self.finished_take {
+            // The first voice tells how late this microphone is. Later ones may
+            // be moved for other reasons.
+            if !several {
+                self.set.voice_delay = (delay + nudge).clamp(-0.5, 0.5);
+            }
+            if let Some(f) = self.voices.get_mut() {
+                f.delay += nudge;
                 f.take.shift += nudge;
                 if let Some(b) = &mut f.before {
                     b.shift += nudge;
@@ -933,6 +958,13 @@ impl App {
         }
         if back {
             self.undo_retake();
+        }
+        if restore {
+            self.voices.undo();
+            self.mix_voices();
+        }
+        if add {
+            self.sing_from(0.0, true);
         }
         if let Some(i) = again {
             self.retake_line(i);
@@ -1484,10 +1516,7 @@ impl App {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (i, l) in self.lyrics.lines.iter().enumerate() {
-                    let take = self
-                        .finished_take
-                        .as_ref()
-                        .filter(|_| self.way == Way::Along);
+                    let take = self.voices.get().filter(|_| self.way == Way::Along);
                     let live = self.singing.as_ref().filter(|s| s.retake.is_none());
                     let lines = live.map(|s| &s.scores).or(take.map(|f| &f.lines));
                     let sung = lines.and_then(|l| l.iter().find(|s| s.line == i));

@@ -47,8 +47,9 @@ mod player;
 mod recall;
 mod screen;
 mod sing;
+mod voices;
 mod warm;
-use sing::{Finished, Singing, SongMap, Way};
+use sing::{Singing, SongMap, Way};
 
 /// Formats offered in the Open dialog. Opus/WMA/WavPack/APE/AC3/DSD and the
 /// video containers decode through FFmpeg when it is installed.
@@ -233,7 +234,8 @@ pub struct App {
     way: Way,
     map: SongMap,
     singing: Option<Singing>,
-    finished_take: Option<Finished>,
+    voices: voices::Voices,
+    voices_open: bool,
     /// The engine is playing the recording, not the song.
     hearing_take: bool,
     only_me: bool,
@@ -531,7 +533,8 @@ impl App {
             way: Way::Listen,
             map: SongMap::default(),
             singing: None,
-            finished_take: None,
+            voices: Default::default(),
+            voices_open: false,
             hearing_take: false,
             only_me: false,
             checking: None,
@@ -1149,8 +1152,8 @@ impl App {
         if self.is_playing() {
             self.send(Command::Pause);
         } else {
-            let end = match &self.finished_take {
-                Some(f) if self.hearing_take => f.end(),
+            let end = match &self.voices.mix {
+                Some(m) if self.hearing_take => m.end,
                 _ => self.song.as_ref().map_or(0.0, |s| s.duration),
             };
             // A single line or word may have been played; go on past it.

@@ -28,6 +28,9 @@ PARTS = {
     "sing": f"open:{demo};click:Sing;wait:4;shot:{{t}}_listen;click:Karaoke;wait:.3;"
             "click:Record;wait:11.5;shot:{t}_recording;click:Stop;wait:2;shot:{t}_take;click:Above;click:Guide;"
             "wait:.3;shot:{t}_above;",
+    "voices": f"open:{demo};click:Sing;wait:4;click:Karaoke;wait:.3;click:Record;wait:9;click:Stop;wait:2;shot:{{t}}_voice;"
+              "click:Add voice;wait:12;click:Stop;wait:2;click:Add voice;wait:6;click:Stop;wait:2;{open}shot:{t}_voices;"
+              "size:820,560;wait:.2;shot:{t}_voices_small;size:1200,760;",
     "warm": "click:Start;wait:.2;click:Warm-up;wait:.2;click:Find range;wait:9;shot:{t}_range;click:Stop;wait:.1;"
             "click:Scales;wait:5;shot:{t}_scales;click:Stop;",
     "dub": f"open:{demo};click:Words;click:Dub;wait:.2;click:Your line 1;type:Bring it home to tea;key:Enter;wait:.2;"
@@ -46,6 +49,7 @@ runs = []
 for t in themes:
     first = "" if t == "black" else f"click:Settings;wait:.2;click:{t.capitalize()};wait:.2;"
     steps = first + "".join(PARTS[p] for p in parts).replace("{t}", t)
+    steps = steps.replace("{open}", "click:Voices;wait:.2;" if t == "dusk" else "")
     if t == "dusk":  # Words is in a menu there
         steps = steps.replace("click:Words;", "click:More;wait:.1;click:Words;")
     env = dict(os.environ, CORVIO_TEST_MIC=voice, CORVIO_STEPS=steps)

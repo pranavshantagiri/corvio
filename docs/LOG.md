@@ -4,6 +4,22 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Karaoke: several voices of yours together
+
+**What:** "Add voice" in the Take panel records a further voice, up to eight. With two or more there is a row for each: a name you can change, its score, Mute, volume and Delete. All are heard together over the backing and saved as one WAV. The voice chosen by its number is the one whose line, score and delay are shown. In Dusk the rows are behind "Voices".
+
+Record sings the chosen voice again. The old one is only replaced once the new one is long enough to keep, and "Undo record" brings it back; "Undo delete" does the same for a deleted one.
+
+**Why:** Phase 6, dubbing with several voices, and harmonies with yourself.
+
+**How:** the backing at the speed and key of the recording is slow to make, so it is made once and kept. A new volume only adds the voices up again, on a thread of its own, one mix at a time. The audio thread was not changed. Voices heard together share the first one's speed and key. A mix that is too loud is turned down as a whole; before, its peaks were cut off.
+
+**Checked:** voices that begin at different places are heard where they were sung, to within 3 samples at half speed; muting; adding, replacing, deleting and undoing; a voice deleted while listening keeps the place in the song; three voices recorded one after another with the made-up voice, in both themes.
+
+**Known:** the voices are gone when another song is opened or Corvio is closed; that comes next. The earlier voices are not heard while recording.
+
+**Not tested:** by ear, and with a real microphone.
+
 ### Dub: no word of yours is hidden or lost
 
 **What:** words whose line is gone from the lyrics are listed under "Other lines" and can be edited. They are never put on an instrumental line. If saving fails, Corvio says so and tries again; if the saved words cannot be read, they are not written over. Without a library, replacing the lyrics no longer empties them.
