@@ -484,6 +484,27 @@ fn look_at_panes() {
     }
 }
 
+/// Songs that end before the next one is read.
+#[test]
+fn short_songs_do_not_stop_the_queue() {
+    let mut look = Look::new();
+    let mut files = tones(&data_dir(), &[0.25; 12]);
+    let last = data_dir().join("Last");
+    std::fs::create_dir_all(&last).unwrap();
+    files.extend(tones(&last, &[30.0]));
+    look.click("Player");
+    look.app.state().app().open_list(files, 0, true);
+    let mut seen = (None, Instant::now());
+    while seen.0 != Some(12) {
+        look.wait(0.05);
+        let now = look.app.state().app().playing.state().queue.now();
+        if now != seen.0 {
+            seen = (now, Instant::now());
+        }
+        assert!(seen.1.elapsed().as_secs() < 8, "stopped at {:?}", seen.0);
+    }
+}
+
 #[test]
 fn the_queue_plays_on_by_itself() {
     use crate::playing::Press;

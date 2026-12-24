@@ -4,6 +4,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Player: the queue could stop between songs
+
+**What:** the next song now always starts. Before, playback could end for good when a song was over before the next one had been read, as with very short songs, a slow disk or a busy computer.
+
+**Why:** a test of the queue failed twice. It looked like a slow computer, but it was right. There were two causes. The next song was handed to an engine that had already stopped, and nothing started it. And the engine told that a song had ended a moment before it told that it was not playing any more, which cancelled the wait for the next song.
+
+**Checked:** a new test plays twelve songs of a quarter second and one long one. It stopped at song 1 and at song 9 before the change, and got through six times out of six after it. The whole suite passed four times in a row.
+
+**Not tested:** by ear, on a real sound device.
+
 ### Recall, Warm-up and Dub: faults found by a review
 
 **What was wrong, and now is not:**

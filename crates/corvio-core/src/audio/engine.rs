@@ -260,6 +260,8 @@ pub struct Renderer {
     /// Whether the transport is running (we still render the fade-out tail
     /// after a pause until `gain` hits zero).
     running: bool,
+    /// A segment ended in this block; told once the block is done.
+    finished: bool,
     gain: f32,
     gain_step: f32,
     finish_after_fade: bool,
@@ -316,6 +318,7 @@ impl Renderer {
             pitch: 1.0,
             volume: 1.0,
             running: false,
+            finished: false,
             gain: 0.0,
             // 8 ms fades.
             gain_step: 1.0 / (0.008 * device_rate as f32),
@@ -589,9 +592,7 @@ impl Renderer {
             self.gain = (self.gain - self.gain_step).max(0.0);
             if self.gain == 0.0 && self.finish_after_fade {
                 self.finish_after_fade = false;
-                self.status
-                    .segments_finished
-                    .fetch_add(1, Ordering::Release);
+                self.finished = true;
             }
         }
         let g = self.gain * self.volume;
@@ -665,6 +666,11 @@ impl Renderer {
         let delay = (delay as f32).to_bits();
         self.status.delay.store(delay, Ordering::Relaxed);
         self.status.playing.store(self.running, Ordering::Relaxed);
+        // After `playing`: who sees the end must not still see it playing.
+        if std::mem::take(&mut self.finished) {
+            let ends = &self.status.segments_finished;
+            ends.fetch_add(1, Ordering::Release);
+        }
         self.status.peak.store(peak.to_bits(), Ordering::Relaxed);
     }
 }

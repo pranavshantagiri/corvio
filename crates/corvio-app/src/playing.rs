@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use corvio_core::audio::{
     buffer::SharedTrack,
@@ -32,6 +32,7 @@ pub struct State {
     ready: Option<Ready>,
     /// The engine has `ready` and goes on with it by itself.
     sent: bool,
+    sent_at: Option<Instant>,
     /// Taken back from the engine, which may just have begun it.
     late: Option<Ready>,
     /// Open this.
@@ -301,7 +302,15 @@ impl Shared {
             s.finished = finished;
             // A single line can end too; that is not the end of the song.
             let end = s.now.as_ref().map_or(0.0, |n| n.1.original.duration_secs());
-            s.waiting = !s.hold && s.at() > end - 0.3;
+            // Handed over a moment ago, the next song may have come too late: a
+            // stopped engine does not go on. Handed over long ago, it was only
+            // a line that ended.
+            let just_now = |t: Instant| t.elapsed() < Duration::from_secs(2);
+            let late = !s.sent || s.sent_at.is_some_and(just_now);
+            s.waiting = !s.hold && late && s.at() > end - 0.3;
+            if s.waiting && std::mem::take(&mut s.sent) {
+                link.follow(None);
+            }
         }
         if link.status().is_playing() || s.hold {
             s.waiting = false;
@@ -394,6 +403,7 @@ impl Shared {
             if let (Some(r), Some(link)) = (&s.ready, &s.link) {
                 link.follow(Some(r.track.clone()));
                 s.sent = true;
+                s.sent_at = Some(Instant::now());
             }
         }
         #[cfg(windows)]
