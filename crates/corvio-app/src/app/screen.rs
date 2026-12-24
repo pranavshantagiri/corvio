@@ -491,6 +491,9 @@ impl App {
     }
 
     pub(super) fn go_way(&mut self, way: Way) {
+        if self.tab == Tab::Warm {
+            self.set_checking(false);
+        }
         self.tab = Tab::Practice;
         if self.way != way {
             self.way = way;
@@ -1024,14 +1027,21 @@ impl App {
                 self.status = "Practice stopped".into();
             }
         } else {
+            let mut next = self.set.auto_next;
             let (mut more, recall) = (self.learn_extras, self.set.recall);
             let options = |ui: &mut egui::Ui| {
-                if th().simple && !recall {
+                if recall {
+                    ui.switch(&mut next, "Auto-next")
+                        .on_hover_text("A pass goes on to the next line");
+                } else if th().simple {
                     ui.switch(&mut more, "Options");
                 }
             };
             section(ui, "Practice", options, |ui| self.coach_options(ui));
             self.learn_extras = more;
+            if recall {
+                self.set.auto_next = next;
+            }
         }
         let pass = self.set.pass_score;
         let Some((s, (a, b))) = self.shown_score() else {

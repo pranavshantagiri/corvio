@@ -11,8 +11,9 @@ pub(super) struct Warm {
     trace: Vec<Point>,
     /// The scales to sing, or none while finding the range.
     notes: Vec<Note>,
-    /// How many of them were struck.
+    /// How many of them were struck, and are over.
     struck: usize,
+    over: usize,
     /// Notes that were hit, of those over.
     hit: usize,
 }
@@ -25,6 +26,7 @@ impl Default for Warm {
             trace: Vec::new(),
             notes: Vec::new(),
             struck: 0,
+            over: 0,
             hit: 0,
         }
     }
@@ -32,6 +34,21 @@ impl Default for Warm {
 
 /// A voice nobody has measured yet.
 const USUAL: (i32, i32) = (48, 67);
+
+/// On the note for a good part of its time, in any octave. The first moment is
+/// left out: there the microphone may hear the piano instead of you.
+fn hit(trace: &[Point], n: &Note) -> bool {
+    let from = trace.partition_point(|p| p.0 < n.start + 0.15);
+    let to = trace.partition_point(|p| p.0 < n.end);
+    let target = n.midi as f32;
+    let on = |p: &Point| (take::fold(p.1, target) - target).abs() < 0.6;
+    let on_time: f64 = trace[from..to]
+        .windows(2)
+        .filter(|w| on(&w[0]) && on(&w[1]))
+        .map(|w| (w[1].0 - w[0].0).min(0.1))
+        .sum();
+    on_time > 0.4 * (n.end - n.start - 0.15)
+}
 
 impl App {
     /// The lowest and highest note held, if known.
@@ -54,6 +71,10 @@ impl App {
             return; // no microphone; the status line says why
         }
         self.warm = Warm::default();
+        // Known notes stay; a search can only add to them.
+        let known = self.voice();
+        self.warm.finder.low = known.map(|v| v.0);
+        self.warm.finder.high = known.map(|v| v.1);
         if scales {
             let (low, high) = self.voice().unwrap_or(USUAL);
             self.warm.notes = range::fives(low, high);
@@ -64,6 +85,10 @@ impl App {
         let Some(live) = self.checking.as_ref().map(|c| c.midi) else {
             return;
         };
+        // A song in the speakers would be measured instead of you.
+        if self.is_playing() && self.warm.began.elapsed().as_secs_f64() > 0.5 {
+            return self.set_checking(false);
+        }
         let w = &mut self.warm;
         let now = w.began.elapsed().as_secs_f64();
         if let Some(p) = live {
@@ -72,27 +97,21 @@ impl App {
         if w.notes.is_empty() {
             w.finder.feed(now, live);
             if let (Some(low), Some(high)) = (w.finder.low, w.finder.high) {
-                let (old_low, old_high) = (self.set.voice_low, self.set.voice_high);
-                let known = old_low > 0.0;
-                self.set.voice_low = if known {
-                    old_low.min(low as f64)
-                } else {
-                    low as f64
-                };
-                self.set.voice_high = old_high.max(high as f64);
+                if high > low {
+                    self.set.voice_low = low as f64;
+                    self.set.voice_high = high as f64;
+                }
             }
             return;
         }
         let mut strike = None;
         while w.notes.get(w.struck).is_some_and(|n| n.start <= now) {
             strike = Some(w.notes[w.struck].midi);
-            // Judge the note before, now that it is over.
-            if let Some(n) = w.struck.checked_sub(1).map(|k| w.notes[k]) {
-                let from = w.trace.partition_point(|p| p.0 < n.start);
-                let on = |p: &&Point| (take::fold(p.1, n.midi as f32) - n.midi as f32).abs() < 0.6;
-                w.hit += w.trace[from..].iter().any(|p| on(&p)) as usize;
-            }
             w.struck += 1;
+        }
+        while w.notes.get(w.over).is_some_and(|n| n.end + 0.05 <= now) {
+            w.hit += hit(&w.trace, &w.notes[w.over]) as usize;
+            w.over += 1;
         }
         let over = w.notes.last().is_some_and(|n| now > n.end + 1.0);
         if let Some(n) = strike {
@@ -195,9 +214,9 @@ impl App {
                     ui.add_space(12.0);
                     self.range_keys(ui);
                     ui.add_space(12.0);
-                    if self.warm.struck > 1 {
+                    if self.warm.over > 0 {
                         ui.label(RichText::new("Notes hit").weak());
-                        let of = self.warm.struck - 1;
+                        let of = self.warm.over;
                         ui.label(format!("{} of {of}", self.warm.hit));
                     } else if on {
                         ui.label(RichText::new("Mic").weak());
@@ -242,6 +261,9 @@ impl App {
         if high > low {
             self.set.voice_low = low.clamp(24, 96) as f64;
             self.set.voice_high = high.clamp(24, 96) as f64;
+            // Or the search would undo it.
+            self.warm.finder.low = Some(low);
+            self.warm.finder.high = Some(high);
         }
         if ui.key("Clear").clicked() {
             self.set.voice_low = 0.0;
@@ -253,6 +275,30 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn passing_through_a_note_is_no_hit() {
+        let n = Note {
+            start: 1.0,
+            end: 1.42,
+            midi: 60,
+        };
+        let sing = |p: &dyn Fn(f64) -> f32| -> Vec<Point> {
+            (0..60)
+                .map(|i| 0.8 + i as f64 / 60.0)
+                .map(|t| (t, p(t)))
+                .collect()
+        };
+        assert!(hit(&sing(&|_| 48.2), &n), "an octave lower is fine");
+        assert!(!hit(&sing(&|t| 55.0 + 20.0 * (t - 1.0) as f32), &n));
+        assert!(
+            !hit(&sing(&|t| if t < 1.15 { 60.0 } else { 63.0 }), &n),
+            "only the piano"
+        );
+        assert!(!hit(&[], &n));
+    }
+
     use crate::look::Look;
     use std::path::PathBuf;
 

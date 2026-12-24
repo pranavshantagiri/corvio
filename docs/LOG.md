@@ -4,6 +4,23 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Recall, Warm-up and Dub: faults found by a review
+
+**What was wrong, and now is not:**
+- Dub: shorter lyrics cut your lines off, and added lines moved them to the wrong place. Your words now follow their lines; one whose line is gone goes to the next free place.
+- Recall: Space after the last word started practice with the microphone. It now plays or stops the line, and is ignored just after the last word.
+- Recall: a clicked word had to be only nearly right, and "where" passed for "there". Clicks must be exact, and a typed slip that is another word of the song is wrong. Words are judged at Space or Enter, not while typing.
+- Recall: a repeated line could be read elsewhere in the list.
+- Warm-up: the microphone stayed on when a shortcut led to another screen. One single note was saved as a whole range. A correction by hand was undone during a search. Mains hum could count as the lowest note. A song playing could be measured instead of you.
+- Scales: touching a note for an instant was a hit, and the last note never counted. Now 40% of its length must be on pitch.
+- The word box is as wide as it should be, and Auto-next is in the title bar in both themes.
+
+**Why:** a second reader went through the code of the three new screens looking for faults.
+
+**Checked:** tests for moved lines, near words, brief hits, hum, a known key, and Space after the last word; pictures in Black and Dusk.
+
+**Not tested:** switching the microphone off through the shortcuts, and anything with a real voice.
+
 ### Tests: two clocks that ran apart
 
 **What:** the windowless test tool now waits on the real clock and on egui's. `tools/tour.py` says so when a theme's run fails.

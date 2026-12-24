@@ -66,15 +66,19 @@ impl Gaps {
         self.next().is_none()
     }
 
-    /// Try a word. `sure` when it is finished, not still being typed: then a
-    /// small slip is forgiven and a wrong one counted.
-    pub fn fill(&mut self, typed: &str, sure: bool) -> bool {
+    /// Try a word. `typed` words may have one slip, unless that makes them
+    /// another word of the song.
+    pub fn fill(&mut self, word: &str, typed: bool, song: &str) -> bool {
         let Some(i) = self.next() else { return false };
-        let (a, b) = (letters(typed), letters(&self.words[i]));
-        let right = a == b || sure && b.len() > 4 && slips(&a, &b) == 1;
+        let (a, b) = (letters(word), letters(&self.words[i]));
+        let slip = || {
+            let other = || song.split_whitespace().any(|w| letters(w) == a);
+            b.len() > 4 && slips(&a, &b) == 1 && !other()
+        };
+        let right = a == b || typed && slip();
         if right {
             self.hidden[i] = false;
-        } else if sure {
+        } else {
             self.wrong += 1;
         }
         right
@@ -116,6 +120,11 @@ impl Gaps {
         out.sort();
         out
     }
+}
+
+/// The same words, whatever their capitals and punctuation.
+pub fn same_line(a: &str, b: &str) -> bool {
+    letters(a) == letters(b)
 }
 
 /// A word as it is compared: no capitals, accents or punctuation.
@@ -169,13 +178,16 @@ mod tests {
     #[test]
     fn forgives_spelling_but_not_other_words() {
         let mut g = Gaps::new("Dónde está l'amour, tomorrow", Hide::All, 0);
-        assert!(!g.fill("don", false) && g.wrong == 0, "still typing");
-        assert!(g.fill("donde", false));
-        assert!(!g.fill("es", true) && g.wrong == 1);
-        assert!(g.fill("ESTA", false) && g.fill("lamour", false));
-        assert!(!g.fill("tommorow", false));
-        assert!(!g.fill("tommorow", true), "two slips");
-        assert!(g.fill("tomorow", true) && g.done());
+        assert!(g.fill("donde", true, ""));
+        assert!(!g.fill("es", true, "") && g.wrong == 1);
+        assert!(g.fill("ESTA", false, "") && g.fill("lamour", false, ""));
+        assert!(!g.fill("tommorow", true, ""), "two slips");
+        assert!(!g.fill("tomorow", false, ""), "clicked, not typed");
+        assert!(g.fill("tomorow", true, "") && g.done());
+        let mut g = Gaps::new("over there", Hide::End, 0);
+        assert!(!g.fill("where", true, "Where are you"), "another word");
+        assert!(g.fill("theer", true, "") || g.fill("thee", true, ""));
+        assert!(same_line("Oh, baby!", "oh baby") && !same_line("Oh", "No"));
     }
 
     #[test]

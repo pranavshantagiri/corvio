@@ -2,7 +2,7 @@
 //! type or click them. It needs no microphone and no times.
 
 use super::*;
-use corvio_core::learn::gaps::{Gaps, Hide};
+use corvio_core::learn::gaps::{self, Gaps, Hide};
 
 #[derive(Default)]
 pub(super) struct Recall {
@@ -29,7 +29,10 @@ impl App {
     pub(super) fn is_secret(&self, line: usize) -> bool {
         self.recalling()
             && !self.recall.gaps.done()
-            && self.recall.line.as_ref().is_some_and(|l| l.0 == line)
+            // A chorus is hidden wherever it stands.
+            && self.recall.line.as_ref().is_some_and(|l| {
+                l.0 == line || gaps::same_line(&l.1, &self.lyrics.lines[line].text)
+            })
     }
 
     /// The line to fill in, made anew when another is chosen.
@@ -98,12 +101,30 @@ impl App {
         r.choices = r.gaps.choices(&others.join(" "), 3);
     }
 
-    fn try_word(&mut self, word: &str, sure: bool) {
+    /// Space: hear the line, or stop it. The Space that ends the last word is
+    /// no wish to stop it.
+    pub(super) fn hear_recall(&mut self) {
+        let just_now = |t: std::time::Instant| t.elapsed().as_secs_f64() < 0.7;
+        if self.recall.done.is_some_and(just_now) {
+            return;
+        }
+        match self.recall.line {
+            _ if self.is_playing() => self.send(Command::Pause),
+            Some((i, _)) if self.lyrics.span(i).is_some() => {
+                self.loop_line = false;
+                self.play_line(i);
+            }
+            _ => {}
+        }
+    }
+
+    fn try_word(&mut self, word: &str, typed: bool) {
+        let song = self.lyrics.plain_text();
         let r = &mut self.recall;
-        let right = r.gaps.fill(word, sure);
-        r.miss = sure && !right;
+        let right = r.gaps.fill(word, typed, &song);
+        r.miss = !right;
+        r.typed.clear();
         if right {
-            r.typed.clear();
             self.filled();
         }
     }
@@ -184,13 +205,11 @@ impl App {
             .horizontal_align(Align::Center)
             .desired_width(220.0)
             .hint_text("Next word");
-        let e = egui::Frame::new()
-            .fill(t.panel)
-            .stroke(egui::Stroke::new(1.0, t.weak))
-            .corner_radius(t.corner)
-            .inner_margin(5)
-            .show(&mut ui, |ui| ui.add(edit))
-            .inner;
+        let (seat, _) = ui.allocate_exact_size(Vec2::new(240.0, 34.0), egui::Sense::hover());
+        let line = egui::Stroke::new(1.5, t.weak);
+        let inside = egui::StrokeKind::Inside;
+        ui.painter().rect(seat, t.corner, t.panel, line, inside);
+        let e = ui.put(seat.shrink(5.0), edit);
         let words: f32 = self
             .recall
             .choices
@@ -216,15 +235,10 @@ impl App {
             tried = ui.input(ends) && !self.recall.typed.trim().is_empty();
         }
         if let Some(w) = picked {
-            self.try_word(&w, true);
-        } else if e.changed() || tried {
+            self.try_word(&w, false);
+        } else if tried {
             let w = self.recall.typed.trim().to_string();
-            self.try_word(&w, tried);
-            if tried {
-                self.recall.typed.clear();
-            }
-        }
-        if tried || e.changed() || self.recall.typed.is_empty() && e.lost_focus() && tried {
+            self.try_word(&w, true);
             e.request_focus();
         }
     }
@@ -262,9 +276,6 @@ impl App {
             self.recall.miss = false;
             self.filled();
         }
-        ui.add_space(10.0);
-        ui.switch(&mut self.set.auto_next, "Auto-next")
-            .on_hover_text("A pass goes on to the next line");
     }
 }
 
@@ -288,9 +299,18 @@ mod tests {
             assert!(look.click(word), "no key for {word}");
             look.wait(0.05);
         }
-        let state = look.app.state();
-        let app = state.app();
-        assert!(app.recall.gaps.done());
-        assert!(app.lamps[&1].words, "the lamp is off");
+        {
+            let state = look.app.state();
+            let app = state.app();
+            assert!(app.recall.gaps.done());
+            assert!(app.lamps[&1].words, "the lamp is off");
+        }
+        // Space right after the last word, and once more later.
+        for _ in 0..2 {
+            look.run("key:Space;wait:0.8");
+            let state = look.app.state();
+            let app = state.app();
+            assert!(app.practice.is_none() && app.recalling(), "left Recall");
+        }
     }
 }

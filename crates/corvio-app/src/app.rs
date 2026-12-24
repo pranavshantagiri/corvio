@@ -931,14 +931,18 @@ impl App {
     }
 
     fn save_lyrics(&mut self) {
+        self.save_dub();
         let id = self.song.as_ref().and_then(|s| s.id);
         if let (Some(st), Some(id)) = (&self.store, id) {
             if !self.lyrics.lines.is_empty() {
                 let _ = st.set_lyrics(id, &self.lyrics.to_lrc());
             }
         }
-        // Notes and scores may have moved with their lines.
+        // Notes, scores and own words may have moved with their lines.
         self.reload_song_data();
+        let sing = self.dub.sing;
+        self.load_dub();
+        self.dub.sing = sing;
     }
 
     fn start_dict_load(&mut self, path: PathBuf) {
@@ -1486,7 +1490,7 @@ impl App {
             return;
         }
         if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
-            self.tab = Tab::Practice;
+            self.go_to(Tab::Practice);
             self.open_song(p);
         }
         if self.keys.0 != self.set.keys {
@@ -1562,20 +1566,19 @@ impl App {
     fn go_by_key(&mut self, act: Act) {
         match act {
             Act::Find => {
-                self.tab = Tab::Library;
+                self.go_to(Tab::Library);
                 self.shelf.view = library::View::Songs;
                 self.focus_search = true;
                 return;
             }
             Act::Settings => {
-                self.stop_singing();
-                self.tab = Tab::Settings;
+                self.go_to(Tab::Settings);
                 return;
             }
             Act::BigLyrics => {
                 let ok = self.song.is_some() && self.singing.is_none() && self.practice.is_none();
                 if ok {
-                    self.tab = Tab::Player;
+                    self.go_to(Tab::Player);
                     self.show_big(!self.big_lyrics);
                 }
                 return;
@@ -1584,6 +1587,9 @@ impl App {
             Act::PreviousSong => return self.playing.press(Press::Previous),
             Act::Play if self.tab == Tab::Start && self.song.is_none() => {
                 return self.open_song_dialog()
+            }
+            Act::Play if self.tab == Tab::Practice && self.recalling() => {
+                return self.hear_recall()
             }
             Act::Play if self.tab == Tab::Practice => return self.main_action(),
             Act::Play => return self.toggle_play(),

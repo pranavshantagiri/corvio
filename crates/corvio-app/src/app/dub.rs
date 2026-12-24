@@ -33,9 +33,7 @@ impl App {
         };
         let id = self.song.as_ref().and_then(|s| s.id);
         if let (Some(st), Some(id)) = (&self.store, id) {
-            let text = st.setting(&format!("dub_{id}")).ok().flatten();
-            let text = text.unwrap_or_default();
-            self.dub.lines = text.lines().map(String::from).collect();
+            self.dub.lines = st.dub(id).unwrap_or_default();
         }
     }
 
@@ -45,7 +43,7 @@ impl App {
         }
         let id = self.song.as_ref().and_then(|s| s.id);
         if let (Some(st), Some(id)) = (&self.store, id) {
-            let _ = st.set_setting(&format!("dub_{id}"), &self.dub.lines.join("\n"));
+            let _ = st.set_dub(id, &self.dub.lines);
         }
     }
 
@@ -113,9 +111,9 @@ impl App {
         }
         let t = th();
         let lang = self.language();
-        self.dub
-            .lines
-            .resize(self.lyrics.lines.len(), String::new());
+        // Never shorter: there may be lines whose place is gone.
+        let len = self.dub.lines.len().max(self.lyrics.lines.len());
+        self.dub.lines.resize(len, String::new());
         let playing = self.lyrics.line_at(self.position_secs());
         let (mut hear, mut next) = (None, None);
         let field = |i: usize| egui::Id::new(("dub line", i));
@@ -278,5 +276,12 @@ mod tests {
         assert_eq!(first, "Bring");
         look.run("click:Dub;wait:0.1");
         assert!(look.shows("Sing it back to me"));
+        // Other lyrics: one line more at the top, one gone.
+        look.run("click:Words;wait:0.1");
+        {
+            let mut app = look.app.state_mut().app();
+            app.set_lyrics_text("[00:01.00]New\n[00:02.60]Sing it back to me\n", true);
+            assert_eq!(app.dub.lines[1], "Bring it home to tea");
+        }
     }
 }

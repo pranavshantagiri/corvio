@@ -366,7 +366,21 @@ impl Store {
             let rest = format!("DELETE FROM {table} WHERE song_id = ?1 AND line_index < 0");
             self.conn.execute(&rest, [id])?;
         }
+        let texts = self.dub(id)?;
+        if !texts.is_empty() {
+            self.set_dub(id, &remap::move_texts(&map, &texts, new.len()))?;
+        }
         Ok(())
+    }
+
+    /// The user's own words for a song, line by line.
+    pub fn dub(&self, id: SongId) -> Result<Vec<String>> {
+        let text = self.setting(&format!("dub_{id}"))?.unwrap_or_default();
+        Ok(text.lines().map(String::from).collect())
+    }
+
+    pub fn set_dub(&self, id: SongId, lines: &[String]) -> Result<()> {
+        self.set_setting(&format!("dub_{id}"), &lines.join("\n"))
     }
 
     // ---- music folders ----------------------------------------------------

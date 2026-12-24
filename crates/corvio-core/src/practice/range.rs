@@ -8,6 +8,9 @@ const HOLD: f64 = 0.8;
 /// Further from the held note than this is another note.
 const SAME: f32 = 0.7;
 
+/// Below this, a held tone is the hum of the mains (50 or 60 Hz), not a voice.
+const HUM: f32 = 35.5;
+
 /// Listens for held notes. A squeak or a slide through a note is no reason to
 /// say that someone can sing it.
 #[derive(Debug, Clone, Default)]
@@ -22,7 +25,7 @@ pub struct RangeFinder {
 impl RangeFinder {
     /// The pitch heard at `t` seconds.
     pub fn feed(&mut self, t: f64, midi: Option<f32>) {
-        let Some(p) = midi else {
+        let Some(p) = midi.filter(|p| *p > HUM) else {
             // Short dropouts happen within a note.
             if self.held.last().is_some_and(|l| t - l.0 > 0.15) {
                 self.held.clear();
@@ -128,7 +131,8 @@ mod tests {
         // A slide over two octaves, then a squeak.
         let t = sing(&mut f, 0.0, 2.0, |t| 45.0 + 12.0 * t as f32);
         let t = sing(&mut f, t, 0.3, |_| 84.0);
-        assert_eq!((f.low, f.high), (None, None));
+        let t = sing(&mut f, t + 0.5, 2.0, |_| 31.35);
+        assert_eq!((f.low, f.high), (None, None), "mains hum");
         let t = sing(&mut f, t + 0.5, 1.2, |_| 48.1);
         assert!(f.wander.unwrap() < 1.0);
         let shaky = |t: f64| 67.0 + 0.4 * (t * 34.0).sin() as f32;
