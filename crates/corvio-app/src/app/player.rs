@@ -33,7 +33,138 @@ pub(super) fn cover(
     );
 }
 
+/// A cover with a name and a smaller line below, to click.
+pub(super) fn tile(
+    ui: &mut egui::Ui,
+    art: Option<&egui::TextureHandle>,
+    name: &str,
+    sub: &str,
+    side: f32,
+) -> egui::Response {
+    let t = th();
+    let size = Vec2::new(side, side + 42.0);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let kind = egui::WidgetType::Button;
+    r.widget_info(|| egui::WidgetInfo::labeled(kind, true, name));
+    let at = egui::Rect::from_min_size(rect.min, Vec2::splat(side));
+    cover(ui.painter(), at, art, name);
+    if r.hovered() || r.has_focus() {
+        let line = egui::Stroke::new(2.0, t.song);
+        let round = if t.simple { t.corner } else { 0 };
+        let inside = egui::StrokeKind::Inside;
+        ui.painter().rect_stroke(at, round, line, inside);
+    }
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    for (y, text, font, color) in [(4.0, name, body, t.text), (22.0, sub, small, t.weak)] {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(side);
+        let g = p.layout_job(job);
+        p.galley(at.left_bottom() + Vec2::new(0.0, y), g, color);
+    }
+    r
+}
+
+const CURVES: [(&str, [f32; 10]); 4] = [
+    ("Flat", [0.0; 10]),
+    ("Bass", [5.0, 5.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    (
+        "Voice",
+        [-4.0, -3.0, -1.0, 0.0, 1.0, 3.0, 4.0, 2.0, 0.0, -1.0],
+    ),
+    ("Treble", [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 4.0, 5.0, 5.0]),
+];
+
 impl App {
+    /// One row to play the song from, on screens that have no player.
+    pub(super) fn strip(&mut self, ctx: &egui::Context) {
+        let t = th();
+        let busy = self.practice.is_some() || self.singing.is_some();
+        egui::TopBottomPanel::bottom("strip")
+            .frame(egui::Frame::new().fill(t.over(t.case)).inner_margin(6))
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(!busy, |ui| ui.horizontal(|ui| self.strip_row(ui)));
+            });
+    }
+
+    fn strip_row(&mut self, ui: &mut egui::Ui) {
+        const HIGH: f32 = 32.0;
+        ui.set_height(HIGH);
+        let side = Vec2::new(36.0, HIGH);
+        self.play_keys(ui, side, 48.0);
+        let pos = self.position_secs();
+        let song = self.song.as_ref().unwrap();
+        let duration = song.duration;
+        let (rect, r) = ui.allocate_exact_size(Vec2::new(190.0, HIGH), egui::Sense::click());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Show song"));
+        let p = ui.painter().with_clip_rect(rect);
+        for (y, text, size, color) in [
+            (1.0, &song.title, 14.0, th().text),
+            (18.0, &song.artist, 12.0, th().weak),
+        ] {
+            let font = egui::FontId::proportional(size);
+            let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font, color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(178.0);
+            p.galley(rect.min + Vec2::new(8.0, y), p.layout_job(job), color);
+        }
+        let marks = widgets::Marks {
+            ab: self.ab,
+            pads: &self.pads,
+        };
+        let mut middle = ui.available_rect_before_wrap();
+        middle.max.x = (middle.right() - 210.0).max(middle.left() + 40.0);
+        middle.max.y = middle.top() + HIGH;
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(middle));
+        let moved = widgets::waveform(
+            &mut child,
+            &song.peaks,
+            duration,
+            &[],
+            None,
+            pos,
+            HIGH,
+            &marks,
+        );
+        if let Some(widgets::Move::To(t)) = moved {
+            self.seek_secs(t);
+        }
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().slider_width = 80.0;
+            let v = egui::Slider::new(&mut self.set.volume, 0.0..=1.5).show_value(false);
+            if ui.add(v).on_hover_text("Volume").changed() {
+                self.send(Command::SetVolume(self.set.volume as f32));
+            }
+            let at = format!("{} / {}", fmt_time(pos), fmt_time(duration));
+            ui.label(RichText::new(at).weak());
+        });
+        if r.clicked() {
+            self.go_to(Tab::Player);
+        }
+    }
+
+    /// Previous, play and next.
+    fn play_keys(&mut self, ui: &mut egui::Ui, side: Vec2, wide: f32) {
+        let back = Key::icon(Icon::Back, "Previous song").min_size(side);
+        if ui.add(back).clicked() {
+            self.playing.press(Press::Previous);
+        }
+        let play = if self.is_playing() {
+            Key::icon(Icon::Pause, "Pause")
+        } else {
+            Key::icon(Icon::Play, "Play")
+        };
+        let play = play.fill(th().song).min_size(Vec2::new(wide, side.y));
+        if ui.add(play).clicked() {
+            self.toggle_play();
+        }
+        let next = Key::icon(Icon::Next, "Next song").min_size(side);
+        if ui.add(next).clicked() {
+            self.playing.press(Press::Next);
+        }
+    }
+
     pub(super) fn player_screen(&mut self, ctx: &egui::Context) {
         let gap = if th().simple { 14 } else { 6 };
         let frame = egui::Frame::new().fill(th().back()).inner_margin(gap);
@@ -65,7 +196,7 @@ impl App {
             // The title bars and margins of these panels, and what is in them.
             let edge = if th().simple { 52.0 } else { 42.0 };
             let eq = self.eq_open && !self.popped(Pane::Eq);
-            let mut foot = if eq { 118.0 + edge + gap } else { 0.0 };
+            let mut foot = if eq { 136.0 + edge + gap } else { 0.0 };
             if !self.popped(Pane::Song) {
                 foot += 86.0 + edge + gap;
             }
@@ -223,7 +354,9 @@ impl App {
         let size = if big {
             (rect.height() * 0.07).clamp(24.0, 96.0)
         } else {
-            (self.set.lyric_size as f32 * 0.62).clamp(15.0, 40.0)
+            (self.set.lyric_size as f32 * 0.85)
+                .min(rect.width() * 0.075)
+                .clamp(15.0, 44.0)
         };
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         let mut go = None;
@@ -247,7 +380,11 @@ impl App {
                 }
                 for (i, l) in self.lyrics.lines.iter().enumerate() {
                     let on = now == Some(i);
-                    let color = if on || !synced { t.text } else { t.weak };
+                    let color = match (synced, on) {
+                        (true, true) => t.song,
+                        (true, false) => t.weak,
+                        _ => t.text,
+                    };
                     let text = RichText::new(&l.text)
                         .font(widgets::lyric_font(size))
                         .color(color);
@@ -367,23 +504,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = 3.0;
             let tall = if small { 28.0 } else { 34.0 };
             let side = Vec2::new(if small { 32.0 } else { 40.0 }, tall);
-            let back = Key::icon(Icon::Back, "Previous song").min_size(side);
-            if ui.add(back).clicked() {
-                self.playing.press(Press::Previous);
-            }
-            let play = if self.is_playing() {
-                Key::icon(Icon::Pause, "Pause")
-            } else {
-                Key::icon(Icon::Play, "Play")
-            };
-            let play = play.fill(th().song).min_size(Vec2::new(56.0, tall));
-            if ui.add(play).clicked() {
-                self.toggle_play();
-            }
-            let next = Key::icon(Icon::Next, "Next song").min_size(side);
-            if ui.add(next).clicked() {
-                self.playing.press(Press::Next);
-            }
+            self.play_keys(ui, side, 56.0);
             ui.add_space(4.0);
             let shuffle = Key::icon(Icon::Shuffle, "Shuffle").on(self.set.shuffle);
             if ui.add(shuffle.min_size(side)).clicked() {
@@ -422,6 +543,13 @@ impl App {
                 if ui.add(Key::new("Sing").min_size(tall)).clicked() {
                     self.go_to(Tab::Practice);
                 }
+                let room = ui.available_width() - 210.0;
+                if room > 120.0 && self.set.visual != "Off" {
+                    ui.add_space(8.0);
+                    let size = Vec2::new(room.min(420.0), tall.y);
+                    let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    self.show_visual(ui, area);
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().slider_width = if small { 70.0 } else { 110.0 };
@@ -453,34 +581,63 @@ impl App {
         let mut db = self.set.eq();
         let (before, was_on) = (db, self.set.eq_on);
         ui.scope(|ui| {
-            ui.set_height(118.0);
+            ui.set_height(136.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(70.0);
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.switch(&mut self.set.eq_on, "On");
-                    if ui.key("Flat").clicked() {
-                        db = [0.0; 10];
-                    }
+                    let name = if self.set.eq_on { "On" } else { "Off" };
+                    ui.switch(&mut self.set.eq_on, name);
+                    ui.menu_button("Curves", |ui| {
+                        for (name, curve) in CURVES {
+                            if ui.button(name).clicked() {
+                                db = curve;
+                                ui.close_menu();
+                            }
+                        }
+                    });
                 });
-                let wide = ((ui.available_width() - 20.0) / 10.0).min(90.0);
+                if !self.set.eq_on {
+                    ui.set_opacity(0.45);
+                }
+                ui.add_space(26.0);
+                let wide = (ui.available_width() - 8.0) / 10.0;
                 ui.spacing_mut().item_spacing.x = 0.0;
+                // Lines at the ends and the middle of the sliders.
+                let all = ui.available_rect_before_wrap();
+                let small = egui::FontId::proportional(11.0);
+                for (part, name) in [(0.0, "+12"), (0.5, "0"), (1.0, "-12")] {
+                    let y = all.top() + 26.0 + part * 76.0;
+                    let line = egui::Stroke::new(1.0, th().weak.gamma_multiply(0.25));
+                    ui.painter().hline(all.x_range(), y, line);
+                    let at = egui::pos2(all.left() - 4.0, y);
+                    let right = egui::Align2::RIGHT_CENTER;
+                    ui.painter().text(at, right, name, small.clone(), th().weak);
+                }
                 for (hz, v) in eq::BANDS.into_iter().zip(&mut db) {
-                    let size = Vec2::new(wide, 116.0);
+                    let size = Vec2::new(wide, 134.0);
                     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                     ui.spacing_mut().slider_width = 92.0;
                     let r = -eq::MOST_DB..=eq::MOST_DB;
                     let s = egui::Slider::new(v, r).vertical().show_value(false);
                     let thick = ui.spacing().interact_size.y;
                     let at = egui::Rect::from_center_size(
-                        rect.center_top() + Vec2::new(0.0, 48.0),
+                        rect.center_top() + Vec2::new(0.0, 64.0),
                         Vec2::new(thick, 92.0),
                     );
-                    let r = ui.put(at, s.step_by(0.5));
+                    // `put` would move the next band to this slider's edge.
+                    let mut own = ui.new_child(egui::UiBuilder::new().max_rect(at));
+                    let r = own.add(s.step_by(0.5));
                     if r.double_clicked() {
                         *v = 0.0;
                     }
-                    r.on_hover_text(format!("{v:+.1} dB"));
+                    if *v != 0.0 {
+                        let at = rect.center_top() + Vec2::new(0.0, 7.0);
+                        let middle = egui::Align2::CENTER_CENTER;
+                        let font = egui::FontId::proportional(11.0);
+                        ui.painter()
+                            .text(at, middle, format!("{v:+.1}"), font, th().text);
+                    }
                     let name = if hz < 1000.0 {
                         format!("{hz}")
                     } else {

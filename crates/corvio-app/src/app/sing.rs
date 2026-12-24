@@ -644,3 +644,53 @@ impl App {
 pub(super) fn recordings_dir() -> PathBuf {
     data_dir().join("Recordings")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::look::Look;
+
+    #[test]
+    fn a_second_voice_is_shown_and_hummed() {
+        let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo");
+        let demo = demo.join("Corvio Demo - Line by Line.wav");
+        let mut look = Look::new();
+        look.run(&format!("open:{};click:Sing;click:Karaoke", demo.display()));
+        for _ in 0..200 {
+            look.wait(0.05);
+            if !look.app.state().app().map.busy() {
+                break;
+            }
+        }
+        let lead = look.app.state().app().map.notes.clone();
+        assert!(lead.len() > 8, "no melody found");
+        assert_eq!(look.app.state().app().target(), lead);
+        look.run("click:Above;click:Guide;wait:0.1");
+        {
+            let state = look.app.state();
+            let app = state.app();
+            let above = app.target();
+            assert_eq!(above.len(), lead.len());
+            assert!(above.iter().zip(&lead).all(|(a, l)| a.midi > l.midi));
+            assert_eq!(app.hummed, Some(Part::Above));
+        }
+        // Elsewhere there is only the tune, and nobody hums.
+        look.run("click:Listen;wait:0.1");
+        assert_eq!(look.app.state().app().target(), lead);
+        assert_eq!(look.app.state().app().hummed, None);
+    }
+
+    #[test]
+    fn the_start_screen_opens_where_you_choose() {
+        let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo");
+        let demo = demo.join("Corvio Demo - Line by Line.wav");
+        let mut look = Look::new();
+        look.run("click:Karaoke;wait:0.1");
+        assert!(look.app.state().app().tab == Tab::Start, "no song yet");
+        look.run(&format!("open:{};click:Start;wait:0.4", demo.display()));
+        assert!(look.click("Line by Line"), "not among the recent songs");
+        look.wait(0.1);
+        assert!(look.app.state().app().tab == Tab::Practice);
+        assert!(look.app.state().app().way == Way::Along);
+    }
+}

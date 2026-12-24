@@ -14,7 +14,7 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 - One change per commit. Title says what changed for the user or the code; body says why, and how it was checked.
 
 ## Map
-- `crates/corvio-core`: no UI. `audio/` engine, decode, mic; `dsp/`; `lyrics/`; `practice/` session (state machine), coach (ticks, notes, timing), score, take (sing-along: melody, live pitch, line scores, mix); `library.rs` scan and search; `par.rs` shares work among cores; `store.rs` SQLite.
+- `crates/corvio-core`: no UI. `audio/` engine, decode, mic; `dsp/`; `lyrics/`; `practice/` session (state machine), coach (ticks, notes, timing), score, harmony (key, second voice), take (sing-along: melody, live pitch, line scores, mix); `library.rs` scan and search; `par.rs` shares work among cores; `store.rs` SQLite.
 - `crates/corvio-app`: `app.rs` (state, library, words, review; long: grep for `fn`), `app/sing.rs` (singing logic), `app/screen.rs` (what the Sing screen draws), `app/player.rs` (Player screen), `app/library.rs` (library views, playlists), `app/panes.rs` (small windows; `snap.rs` for how they stick), `shared.rs` (one app, several windows), `app/options.rs` (settings screen), `settings.rs` (every setting: add one there and in `fields()`), `theme.rs` (colours, theme files), `controls.rs` (`Key` buttons, `section` panels), `fonts.rs`, `playing.rs` (queue, next song, media keys, on its own thread), `practice.rs` (session to devices), `widgets.rs` (lanes, waveform, lists), `mascot.rs`, `scene.rs` (what moves behind the notes, by song position), `install.rs` (Start menu).
 
 ## Commands
@@ -27,6 +27,8 @@ Native Rust (egui) music app: player, song-learning coach, lyrics, harmony, dubb
 - Icon: `python tools/make_icon.py`. After changing dependencies: `python tools/licences.py crates/corvio-app/assets/licences.txt` (it is built into the program). New pictures go in `docs/CREDITS.md`, and only with a licence that allows it
 - Without a window: `cargo run --offline -q -p corvio-core --example coach_check -- "demo/Corvio Demo - Line by Line.wav"`
 - Crovious's source shapes, joints and poses: `art/crovious`. `python tools/make_crovious.py` draws `perch.svg` into `crates/corvio-app/assets/crovious.png`, with maps so that `mascot.rs` can colour him by theme.
+- Pictures of every screen in Black and Dusk (100 s): `python tools/tour.py folder-of-songs`; `THEMES=black PARTS=sing` for some.
+- Harmony parts on real songs (1 min for 30): `cargo run --offline -q -p corvio-core --example harmony_check -- bench/jamendo 30`
 - Look at any screen without opening a window (3 s once built; steps are listed in `look.rs`; pictures go to `target/look`): `CORVIO_STEPS="click:Library;shot:lib" cargo test --offline -p corvio-app look::look -- --ignored --nocapture`. Prefer this: windows get in the user's way. Real windows without showing them, also to measure processor use: `python tools/hidden_desktop.py target/debug/corvio.exe song.wav -- wait:1 key:Corvio,32 cost:5`. Visible ones, only when it must be:
 - Test the GUI on a copy of the exe with a `CorvioData` folder beside it, so the user's library is untouched. Without that folder it opens the real one. A covered window does not repaint, so test one at a time.
 - Run the app without devices: set `CORVIO_TEST_MIC` to a WAV; it becomes the microphone and playback is silent. `python demo/make_demo.py vocal.wav` writes a matching voice.

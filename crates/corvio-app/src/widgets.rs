@@ -66,6 +66,21 @@ pub enum Touch {
 const PALE: Color32 = Color32::from_rgb(0xD6, 0xF5, 0xEC);
 const PALE_NOW: Color32 = Color32::WHITE;
 
+/// The middle one of a few pitches around this one: a consonant or a breath
+/// can fool the pitch finder for a moment. Only for drawing.
+fn steady(trace: &[Point], i: usize) -> f32 {
+    let t = trace[i].0;
+    let near = &trace[i.saturating_sub(3)..trace.len().min(i + 4)];
+    let mut all = [0.0; 7];
+    let mut n = 0;
+    for p in near.iter().filter(|p| (p.0 - t).abs() < 0.07) {
+        all[n] = p.1;
+        n += 1;
+    }
+    all[..n].sort_by(f32::total_cmp);
+    all[n / 2]
+}
+
 /// The melody scrolling past a fixed line, with your voice drawn over it.
 pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
     /// Width of the piano keys at the left.
@@ -194,9 +209,12 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
     let mut last: Option<(f64, Pos2)> = None;
     let mut runs: Vec<Vec<Pos2>> = Vec::new();
     let from = m.trace.partition_point(|p| p.0 < t0);
-    for &(t, p) in m.trace[from..].iter().take_while(|p| p.0 < t1) {
+    let seen = &m.trace[from..];
+    let seen = &seen[..seen.partition_point(|p| p.0 < t1)];
+    for (i, &(t, _)) in seen.iter().enumerate() {
+        let p = steady(seen, i);
         let at = Pos2::new(x_of(t), y_of(place(t, p)));
-        let joined = last.is_some_and(|(lt, lp)| t - lt < 0.09 && (lp.y - at.y).abs() < step * 7.0);
+        let joined = last.is_some_and(|(lt, lp)| t - lt < 0.07 && (lp.y - at.y).abs() < step * 5.0);
         match runs.last_mut().filter(|_| joined) {
             Some(run) => run.push(at),
             None => runs.push(vec![at]),
@@ -211,7 +229,7 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
         }
     }
     // A rim in the colour behind keeps the line clear of the notes.
-    for (width, color) in [(8.0, th().well), (3.5, th().you)] {
+    for (width, color) in [(6.5, th().well), (3.5, th().you)] {
         for run in &runs {
             painter.line(run.clone(), Stroke::new(width, color));
         }
@@ -648,15 +666,30 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<WordTouch> {
     }
     let painter = painter.with_clip_rect(rect);
     // Leave room before the line for the lead-in.
-    let lead = ((l.end - l.start) * 0.22).clamp(0.6, 2.0);
+    let lead = ((l.end - l.start) * 0.14).clamp(0.5, 1.5);
     let (t0, t1) = (l.start - lead, l.end);
     let x_of = |t: f64| rect.left() + ((t - t0) / (t1 - t0)) as f32 * rect.width();
     let text = th().text;
     let weak = th().weak;
     let small = egui::FontId::proportional(12.0);
-    let word_font = lyric_font(20.0);
-    let (tick_y, word_y) = (rect.bottom() - 34.0, rect.bottom() - 16.0);
-    let (top, bottom) = (rect.top() + 18.0, tick_y - 8.0);
+    // As large as the closest two words allow.
+    let wide = |i: usize| {
+        let g = painter.layout_no_wrap(l.words[i].text.clone(), lyric_font(20.0), text);
+        g.size().x + 8.0
+    };
+    let next = |i: usize| l.words.get(i + 1).map_or(rect.right(), |w| x_of(w.start));
+    let fits = (0..l.words.len()).map(|i| (next(i) - x_of(l.words[i].start)) / wide(i));
+    let word = 20.0 * fits.fold(rect.height() / 120.0, f32::min).clamp(1.0, 1.9);
+    let word_font = lyric_font(word);
+    let half = (rect.height() * 0.035).clamp(5.0, 11.0);
+    // Without heights to show, bars and words sit together in the middle.
+    let foot = if l.flat {
+        rect.center().y + word * 1.3
+    } else {
+        rect.bottom()
+    };
+    let (tick_y, word_y) = (foot - 16.0 - word, foot - 6.0 - word * 0.5);
+    let (top, bottom) = (rect.top() + 14.0 + half, tick_y - 8.0 - half);
 
     // The notes a word moves through, cut to the word.
     let sung = |w: &WordTick| -> Vec<Note> {
@@ -688,6 +721,7 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<WordTouch> {
         Some(n) if !l.flat && hi > lo => {
             bottom - (n - lo) as f32 / (hi - lo).max(5) as f32 * (bottom - top)
         }
+        _ if l.flat => tick_y - 12.0 - half,
         _ => (top + bottom) * 0.5,
     };
 
@@ -730,7 +764,7 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<WordTouch> {
         for (k, n) in sung[i].iter().enumerate() {
             let y = y_of(Some(n.midi));
             let (a, b) = (x_of(n.start), x_of(n.end));
-            let bar = Rect::from_x_y_ranges(a..=b.max(a + 3.0), y - 5.0..=y + 5.0);
+            let bar = Rect::from_x_y_ranges(a..=b.max(a + 3.0), y - half..=y + half);
             block(bar, color);
             let before = k.checked_sub(1).map(|k| sung[i][k]);
             if let Some(p) = before.filter(|p| n.start - p.end < LINKED) {
@@ -738,7 +772,7 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<WordTouch> {
             }
             if before.is_none_or(|p| p.midi != n.midi) {
                 painter.text(
-                    Pos2::new(a, y - 6.0),
+                    Pos2::new(a, y - half - 1.0),
                     egui::Align2::LEFT_BOTTOM,
                     note_name(n.midi + l.transpose),
                     small.clone(),
@@ -751,8 +785,8 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<WordTouch> {
         }
         let y = y_of(w.note);
         let bar = Rect::from_min_max(
-            Pos2::new(x, y - 5.0),
-            Pos2::new((x2 - 3.0).max(x + 3.0), y + 5.0),
+            Pos2::new(x, y - half),
+            Pos2::new((x2 - 3.0).max(x + 3.0), y + half),
         );
         let known = w.note.is_some() || l.flat;
         let fill = if known {
@@ -763,7 +797,7 @@ pub fn lane(ui: &mut Ui, l: &Lane, size: Vec2) -> Option<WordTouch> {
         block(bar, fill);
         if let (Some(n), false) = (w.note, l.flat) {
             painter.text(
-                Pos2::new(x, y - 6.0),
+                Pos2::new(x, y - half - 1.0),
                 egui::Align2::LEFT_BOTTOM,
                 note_name(n + l.transpose),
                 small.clone(),

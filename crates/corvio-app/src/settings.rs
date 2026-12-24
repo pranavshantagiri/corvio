@@ -35,6 +35,8 @@ pub struct Settings {
     pub crovious: bool,
     pub crovious_box: bool,
     pub start_library: bool,
+    /// Where a song opened from the start screen goes.
+    pub start_in: String,
     pub reopen: bool,
     pub last_song: String,
     /// The small windows; see `app/panes.rs`.
@@ -107,6 +109,7 @@ impl Default for Settings {
             crovious: true,
             crovious_box: true,
             start_library: false,
+            start_in: "Player".into(),
             reopen: false,
             last_song: String::new(),
             panes: String::new(),
@@ -173,6 +176,7 @@ impl Settings {
             ("crovious", Yes(&mut self.crovious)),
             ("crovious_box", Yes(&mut self.crovious_box)),
             ("start_library", Yes(&mut self.start_library)),
+            ("start_in", Text(&mut self.start_in)),
             ("reopen", Yes(&mut self.reopen)),
             ("last_song", Text(&mut self.last_song)),
             ("panes", Text(&mut self.panes)),

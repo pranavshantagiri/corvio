@@ -4,6 +4,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### A start screen, and a play strip on every screen
+
+**What:** Start is a screen of its own. Choose where songs open (Player, Karaoke or Learn), then a file, a recent song or an album by its cover. Screens without a player have one row at the bottom to play, move and turn up the song. Learn gives the board the space its settings took, with words as large as fit. The Player has larger lyrics with the current line in colour, and the bars beside the buttons. The equaliser has a scale, values and four curves, and goes grey when off. The song list shows covers and marks the song that plays. Small windows show more of the notes.
+
+**Why:** "Start window" was open in Phase 4.2, and two rounds of review of every screen in Black and Dusk by a second agent. It found lyrics you could not play while editing, settings larger than the exercise, and empty space.
+
+**Fixed on the way:** Recent did not change while the start screen was open.
+
+**Checked:** new tests for the start screen and the second voice; all screens in pictures, also at 820 by 560. `tools/tour.py` takes them all without a window, in under two minutes: in one program for each theme, since starting a program took up to half a minute on this computer.
+
+**Not done:** columns to filter by artist and album; a volume for the guide.
+
 ### A second voice in Karaoke, and a voice line that stands out
 
 **What:** the Melody bar has the song's key, Lead, Above and Below, and Guide, which hums the chosen part. The lead stays visible as outlines. The take shows a score for the moves between notes, with a dot at each: green if clean, red if not. Your voice is drawn with a dark rim, ends in a dot at the playhead, and a line from the dot to the note shows how far off it is. Each line gets its score as soon as it is over. While recording, a meter shows that the microphone hears you. The take needs one row instead of two.

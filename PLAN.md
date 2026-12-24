@@ -85,7 +85,7 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Decide: real windows, each redrawing only when its own content moves
 ### 4.2 Split
 - [x] Shared core: one library, engine and song state for all windows
-- [ ] Start window opening Player, Learn or Band
+- [x] Start screen opening the Player, Karaoke or Learn (Band joins them in Phase 7)
 - [x] Player, lyrics, queue and equaliser each in a small window; roll up with a double-click
 - [x] Snapping to windows and screen edges; docked groups move together
 - [x] Remember positions; bring back windows left on a missing screen

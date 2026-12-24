@@ -346,7 +346,7 @@ pub fn section<R>(
                     .max_rect(bar.shrink2(Vec2::new(inset - 4.0, 2.0)))
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
             );
-            r.spacing_mut().interact_size.y = 18.0;
+            r.spacing_mut().interact_size.y = if t.simple { 24.0 } else { 18.0 };
             right(&mut r);
             ui.reset_style();
             egui::Frame::new()

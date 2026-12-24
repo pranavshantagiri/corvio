@@ -104,6 +104,7 @@ struct Song {
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
+    Start,
     Player,
     Practice,
     Words,
@@ -476,7 +477,7 @@ impl App {
             pitch: 0,
             vocal: VocalMode::Original,
             loop_line: false,
-            tab: Tab::Practice,
+            tab: Tab::Start,
             playing: Playing::new(&cc.egui_ctx),
             by_path: Default::default(),
             eq_open: false,
@@ -810,6 +811,10 @@ impl App {
         });
         self.start_song_map();
         self.hummed = None;
+        if self.tab == Tab::Start {
+            // It is a recent song now.
+            self.refresh_review();
+        }
         self.selected = self.pending_select.take();
         self.tap_sync = None;
         self.word_taps = None;
@@ -1564,6 +1569,9 @@ impl App {
             }
             Act::NextSong => return self.playing.press(Press::Next),
             Act::PreviousSong => return self.playing.press(Press::Previous),
+            Act::Play if self.tab == Tab::Start && self.song.is_none() => {
+                return self.open_song_dialog()
+            }
             Act::Play if self.tab == Tab::Practice => return self.main_action(),
             Act::Play => return self.toggle_play(),
             Act::Louder | Act::Quieter => {
@@ -1742,7 +1750,15 @@ impl App {
             });
         });
 
+        if self.song.is_some() && !matches!(self.tab, Tab::Player | Tab::Practice) {
+            self.strip(ctx);
+        }
         match self.tab {
+            Tab::Start => {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
+                    .show(ctx, |ui| self.start_screen(ui));
+            }
             Tab::Player => self.player_screen(ctx),
             Tab::Practice => {
                 self.sing_screen(ctx);
@@ -1805,8 +1821,8 @@ impl App {
             } else {
                 self.set.fps_away
             }
-        } else if self.tab == Tab::Player && self.is_playing() && looking {
-            // A clock and a line of lyrics need no more.
+        } else if self.song.is_some() && self.is_playing() && looking {
+            // A clock, bars and a line of lyrics need no more.
             self.set.fps.min(15.0)
         } else if waiting {
             15.0
@@ -1836,6 +1852,7 @@ impl App {
                     ui.add(egui::Separator::default().spacing(17.0));
                 }
                 for (tab, label) in [
+                    (Tab::Start, "Start"),
                     (Tab::Library, "Library"),
                     (Tab::Player, "Player"),
                     (Tab::Practice, "Sing"),
@@ -1882,7 +1899,7 @@ impl App {
         }
         self.tab = tab;
         self.stop_singing();
-        if matches!(tab, Tab::Review | Tab::Library) {
+        if matches!(tab, Tab::Start | Tab::Review | Tab::Library) {
             self.refresh_review();
         }
     }

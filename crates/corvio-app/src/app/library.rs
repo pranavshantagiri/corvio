@@ -27,14 +27,14 @@ pub(super) struct Shelf {
     pub(super) view: View,
     page: Option<Page>,
     sort: Option<(Column, bool)>,
-    albums: Vec<Album>,
+    pub(super) albums: Vec<Album>,
     artists: Vec<(String, usize)>,
     playlists: Vec<(i64, String)>,
     /// The songs of the playlist that is open.
     list: Vec<PathBuf>,
     /// The playlist's name while it is being typed.
     naming: Option<String>,
-    covers: Covers,
+    pub(super) covers: Covers,
 }
 
 impl Shelf {
@@ -55,7 +55,7 @@ impl Shelf {
 
 /// Small covers, read on a thread of their own and only when they come into
 /// view.
-struct Covers {
+pub(super) struct Covers {
     ask: Sender<String>,
     got: Receiver<(String, Option<egui::ColorImage>)>,
     /// None while it is being read, or if there is none.
@@ -99,7 +99,7 @@ impl Covers {
         }
     }
 
-    fn take_in(&mut self, ctx: &egui::Context) {
+    pub(super) fn take_in(&mut self, ctx: &egui::Context) {
         for (path, pic) in self.got.try_iter() {
             let tex = pic.map(|p| ctx.load_texture(&path, p, egui::TextureOptions::LINEAR));
             self.have.insert(path, tex);
@@ -109,7 +109,7 @@ impl Covers {
         }
     }
 
-    fn get(&mut self, song: &str) -> Option<&egui::TextureHandle> {
+    pub(super) fn get(&mut self, song: &str) -> Option<&egui::TextureHandle> {
         if !self.have.contains_key(song) {
             self.have.insert(song.into(), None);
             let _ = self.ask.send(song.into());
@@ -194,7 +194,7 @@ impl App {
     }
 
     /// Play these tracks, beginning with number `first`.
-    fn play_tracks(&mut self, tracks: &[usize], first: usize) {
+    pub(super) fn play_tracks(&mut self, tracks: &[usize], first: usize) {
         let path = |i: &usize| PathBuf::from(&self.index.tracks[*i].path);
         self.play_paths(tracks.iter().map(path).collect(), first);
     }
@@ -346,6 +346,7 @@ impl App {
         let width = ui.available_width() - 16.0;
         let cols = [width * 0.38, width * 0.25, width * 0.28, width * 0.09];
         let height = ui.spacing().interact_size.y;
+        let tall = height + 6.0;
         let (head, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
         let mut x = head.left() + 6.0;
         let names = [
@@ -374,9 +375,15 @@ impl App {
                     };
                 }
             }
+            let time = column == Column::Time;
+            let (at, align) = if time {
+                (x + w - 24.0, egui::Align2::RIGHT_CENTER)
+            } else {
+                (x, egui::Align2::LEFT_CENTER)
+            };
             let end = ui.painter().text(
-                egui::pos2(x, head.center().y),
-                egui::Align2::LEFT_CENTER,
+                egui::pos2(at, head.center().y),
+                align,
                 name,
                 egui::TextStyle::Small.resolve(ui.style()),
                 color,
@@ -402,25 +409,42 @@ impl App {
         // Only visible rows are laid out, so library size doesn't matter.
         egui::ScrollArea::vertical()
             .auto_shrink([false; 2])
-            .show_rows(ui, height, tracks.len(), |ui, rows| {
+            .show_rows(ui, tall, tracks.len(), |ui, rows| {
                 for row in rows {
                     let i = tracks[row];
                     let t = &self.index.tracks[i];
-                    let size = Vec2::new(width, height);
+                    let size = Vec2::new(width, tall);
                     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
                     let kind = egui::WidgetType::SelectableLabel;
                     resp.widget_info(|| egui::WidgetInfo::labeled(kind, true, &t.title));
                     let playing = now.as_deref() == Some(Path::new(&t.path));
                     widgets::row_back(ui, rect, row, playing, resp.hovered());
+                    if playing {
+                        let bar = rect.with_max_x(rect.left() + 3.0);
+                        ui.painter().rect_filled(bar, 0.0, th().song);
+                    }
+                    let art = egui::Rect::from_min_size(
+                        rect.min + Vec2::new(6.0, 2.0),
+                        Vec2::splat(tall - 4.0),
+                    );
+                    player::cover(ui.painter(), art, self.shelf.covers.get(&t.path), &t.title);
                     let mut x = rect.left() + 6.0;
                     let secs = t.duration.round() as u64;
                     let len = format!("{}:{:02}", secs / 60, secs % 60);
                     let cells = [&t.title, &t.artist, &t.album, &len];
                     for (k, (text, w)) in cells.into_iter().zip(cols).enumerate() {
-                        let cell = egui::Rect::from_min_size(
+                        let mut cell = egui::Rect::from_min_size(
                             egui::pos2(x, rect.top()),
-                            Vec2::new(w - 10.0, height),
+                            Vec2::new(w - 10.0, tall),
                         );
+                        if k == 0 {
+                            cell.min.x = art.right() + 8.0;
+                        }
+                        let layout = if k == 3 {
+                            egui::Layout::right_to_left(Align::Center)
+                        } else {
+                            egui::Layout::left_to_right(Align::Center)
+                        };
                         let mut text = RichText::new(text);
                         if k > 0 {
                             text = text.color(ui.visuals().text_color().gamma_multiply(0.75));
@@ -429,11 +453,8 @@ impl App {
                             .truncate()
                             .selectable(false)
                             .sense(egui::Sense::hover());
-                        let mut child = ui.new_child(
-                            egui::UiBuilder::new()
-                                .max_rect(cell)
-                                .layout(egui::Layout::left_to_right(Align::Center)),
-                        );
+                        let mut child =
+                            ui.new_child(egui::UiBuilder::new().max_rect(cell).layout(layout));
                         child.add(label);
                         x += w;
                     }
@@ -526,32 +547,8 @@ impl App {
     }
 
     fn album_cell(&mut self, ui: &mut egui::Ui, a: &Album, side: f32) {
-        let t = th();
-        let size = Vec2::new(side, side + 42.0);
-        let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-        let kind = egui::WidgetType::Button;
-        r.widget_info(|| egui::WidgetInfo::labeled(kind, true, &a.name));
-        let art = egui::Rect::from_min_size(rect.min, Vec2::splat(side));
         let first = &self.index.tracks[a.tracks[0]].path;
-        player::cover(ui.painter(), art, self.shelf.covers.get(first), &a.name);
-        if r.hovered() || r.has_focus() {
-            let line = egui::Stroke::new(2.0, t.song);
-            let round = if t.simple { t.corner } else { 0 };
-            let inside = egui::StrokeKind::Inside;
-            ui.painter().rect_stroke(art, round, line, inside);
-        }
-        let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        let body = egui::TextStyle::Body.resolve(ui.style());
-        let small = egui::TextStyle::Small.resolve(ui.style());
-        for (y, text, font, color) in [
-            (4.0, &a.name, body, t.text),
-            (22.0, &a.artist, small, t.weak),
-        ] {
-            let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font, color);
-            job.wrap = egui::text::TextWrapping::truncate_at_width(side);
-            let g = p.layout_job(job);
-            p.galley(art.left_bottom() + Vec2::new(0.0, y), g, color);
-        }
+        let r = player::tile(ui, self.shelf.covers.get(first), &a.name, &a.artist, side);
         if r.clicked() {
             self.shelf.page = Some(Page::Album(a.clone()));
         }
