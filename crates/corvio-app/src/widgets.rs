@@ -3,7 +3,7 @@
 
 use crate::theme::th;
 use corvio_core::practice::coach::{note_name, Timing, WordTick};
-use corvio_core::practice::take::{self, Note, Point};
+use corvio_core::practice::take::{self, Move as Step, MoveKind, Note, Point};
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 pub fn lyric_font(size: f32) -> egui::FontId {
@@ -22,6 +22,10 @@ pub fn fmt_clock(secs: f64) -> String {
 
 pub struct Melody<'a> {
     pub notes: &'a [Note],
+    /// The melody, when `notes` is another part.
+    pub lead: &'a [Note],
+    /// How the last take got from note to note.
+    pub moves: &'a [Step],
     pub words: &'a [WordTick],
     /// Your pitch over song time.
     pub trace: &'a [Point],
@@ -77,8 +81,9 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
     let (t0, t1) = (m.pos - before, m.pos - before + m.width);
     let x_of = |t: f64| rect.left() + ((t - t0) / (t1 - t0)) as f32 * rect.width();
 
-    let lo = m.notes.iter().map(|n| n.midi).min().unwrap_or(57) + m.key - 3;
-    let hi = (m.notes.iter().map(|n| n.midi).max().unwrap_or(69) + m.key + 3).max(lo + 12);
+    let all = || m.notes.iter().chain(m.lead);
+    let lo = all().map(|n| n.midi).min().unwrap_or(57) + m.key - 2;
+    let hi = (all().map(|n| n.midi).max().unwrap_or(69) + m.key + 2).max(lo + 12);
     let (top, bottom) = (rect.top() + 12.0, rect.bottom() - WORDS);
     let step = (bottom - top) / (hi - lo) as f32;
     let y_of = |midi: f32| bottom - (midi - lo as f32) * step;
@@ -108,11 +113,19 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
         }
     }
     let half = if th().simple {
-        (step * 0.7).clamp(6.0, 13.0)
+        (step * 0.7).clamp(6.0, 14.0)
     } else {
-        (step * 0.55).clamp(4.0, 9.0)
+        (step * 0.6).clamp(4.0, 11.0)
     };
     let round = if th().simple { half } else { 2.0 };
+    // The melody behind a second part: outlines only.
+    let from = m.lead.partition_point(|n| n.end < t0);
+    for n in m.lead[from..].iter().take_while(|n| n.start < t1) {
+        let y = y_of((n.midi + m.key) as f32);
+        let bar = Rect::from_x_y_ranges(x_of(n.start)..=x_of(n.end), y - half..=y + half);
+        let edge = Stroke::new(1.0, weak.gamma_multiply(0.8));
+        painter.rect_stroke(bar, round, edge, egui::StrokeKind::Inside);
+    }
     let from = m.notes.partition_point(|n| n.end < t0);
     let mut last: Option<Note> = None;
     for n in m.notes[from..].iter().take_while(|n| n.start < t1) {
@@ -129,10 +142,9 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
             (true, true) => (bar.expand(1.5), PALE_NOW),
             (true, false) if over => (bar, PALE.gamma_multiply(0.45)),
             (true, false) => (bar, PALE),
-            (false, true) => (bar, th().song),
-            (false, false) if over => (bar, th().song.gamma_multiply(0.35)),
-            (false, false) if busy => (bar, th().song),
-            (false, false) => (bar, th().song.gamma_multiply(0.65)),
+            (false, true) => (bar.expand(1.5), th().song),
+            (false, false) if over => (bar, th().song.gamma_multiply(0.5)),
+            (false, false) => (bar, th().song),
         };
         // Sung in one breath within a word: joined.
         let same_word = |p: &Note| {
@@ -148,6 +160,10 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
             painter.rect_filled(bar.expand(2.5), round + 2.5, th().well);
         }
         painter.rect_filled(bar, round, fill);
+        if now {
+            let edge = Stroke::new(1.5, th().lit);
+            painter.rect_stroke(bar, round, edge, egui::StrokeKind::Inside);
+        }
     }
 
     // Words, each at the moment it is sung.
@@ -176,15 +192,40 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
         take::fold(p, target).clamp(lo as f32, hi as f32)
     };
     let mut last: Option<(f64, Pos2)> = None;
+    let mut runs: Vec<Vec<Pos2>> = Vec::new();
     let from = m.trace.partition_point(|p| p.0 < t0);
     for &(t, p) in m.trace[from..].iter().take_while(|p| p.0 < t1) {
         let at = Pos2::new(x_of(t), y_of(place(t, p)));
-        if let Some((lt, lp)) = last {
-            if t - lt < 0.09 && (lp.y - at.y).abs() < step * 7.0 {
-                painter.line_segment([lp, at], Stroke::new(4.0, th().you));
-            }
+        let joined = last.is_some_and(|(lt, lp)| t - lt < 0.09 && (lp.y - at.y).abs() < step * 7.0);
+        match runs.last_mut().filter(|_| joined) {
+            Some(run) => run.push(at),
+            None => runs.push(vec![at]),
         }
         last = Some((t, at));
+    }
+    // Up to where you are now.
+    if let (Some(p), Some((t, _))) = (m.live, last) {
+        if (0.0..0.2).contains(&(m.pos - t)) {
+            let at = Pos2::new(px, y_of(place(m.pos, p)));
+            runs.last_mut().unwrap().push(at);
+        }
+    }
+    // A rim in the colour behind keeps the line clear of the notes.
+    for (width, color) in [(8.0, th().well), (3.5, th().you)] {
+        for run in &runs {
+            painter.line(run.clone(), Stroke::new(width, color));
+        }
+    }
+    // Where a new note was reached cleanly, or was not.
+    let from = m.moves.partition_point(|v| v.at < t0);
+    for v in m.moves[from..].iter().take_while(|v| v.at < t1) {
+        let at = Pos2::new(x_of(v.at), y_of((v.to + m.key) as f32) - half - 7.0);
+        let color = if v.kind == MoveKind::Clean {
+            th().you
+        } else {
+            th().miss
+        };
+        painter.circle_filled(at, 3.5, color);
     }
     if piano {
         let hot = m.live.map(|p| place(m.pos, p).round() as i32);
@@ -209,7 +250,13 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
 
     if let Some(p) = m.live {
         let at = Pos2::new(px, y_of(place(m.pos, p)));
-        painter.circle_filled(at, 8.0, th().you);
+        // How far off the note you are.
+        if let Some(n) = take::note_at(m.notes, m.pos, 0.05) {
+            let y = y_of((n.midi + m.key) as f32);
+            painter.line_segment([at, Pos2::new(px, y)], Stroke::new(2.0, th().you));
+        }
+        painter.circle_filled(at, 9.0, th().well);
+        painter.circle_filled(at, 6.5, th().you);
         let hint = match take::note_at(m.notes, m.pos, 0.05) {
             Some(n) => {
                 let target = (n.midi + m.key) as f32;

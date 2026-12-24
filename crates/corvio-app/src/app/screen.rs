@@ -7,9 +7,40 @@ use super::*;
 use crate::theme::shade;
 use crate::widgets::{Move, Touch};
 use corvio_core::practice::coach::note_name;
+use corvio_core::practice::harmony::{self, Part};
 use corvio_core::practice::take::Point;
 
 const NO_MIC: &str = "No signal from the microphone. Windows Settings > Privacy > Microphone";
+
+/// Which voice to sing, right to left. The part is locked while recording.
+fn part_keys(
+    ui: &mut egui::Ui,
+    song_key: Option<String>,
+    locked: bool,
+    chosen: &mut Part,
+    hum: &mut bool,
+) {
+    ui.switch(hum, "Guide")
+        .on_hover_text("Hums the notes to sing");
+    ui.add_space(6.0);
+    for (part, name) in [
+        (Part::Below, "Below"),
+        (Part::Above, "Above"),
+        (Part::Lead, "Lead"),
+    ] {
+        let on = *chosen == part;
+        if ui
+            .add_enabled(on || !locked, Key::new(name).on(on))
+            .clicked()
+        {
+            *chosen = part;
+        }
+    }
+    if let Some(k) = song_key {
+        ui.add_space(6.0);
+        ui.label(RichText::new(k).small().weak());
+    }
+}
 
 /// "-2", "0", "+1".
 fn key_text(k: i32) -> String {
@@ -375,6 +406,13 @@ impl App {
             self.take_panel(ui);
         }
         let (state, color) = self.state();
+        let (mut part, mut hum) = (self.part, self.hum);
+        let (along, locked) = (self.way == Way::Along, self.singing.is_some());
+        let known = self.map.key.filter(|_| !self.map.notes.is_empty());
+        let song_key = known.map(|k| {
+            let tonic = k.tonic + self.pitch;
+            harmony::Key { tonic, ..k }.name()
+        });
         let note = match (&self.singing, &self.checking, &self.practice) {
             (Some(s), ..) => s.live.midi,
             (_, Some(c), _) => c.midi,
@@ -402,6 +440,10 @@ impl App {
                     ui.label(RichText::new(n).color(th().you));
                 }
                 ui.label(RichText::new(state).small().color(color));
+                if along {
+                    ui.add_space(8.0);
+                    part_keys(ui, song_key, locked, &mut part, &mut hum);
+                }
             },
             |ui| {
                 let size = Vec2::new(ui.available_width(), height);
@@ -412,6 +454,7 @@ impl App {
                 }
             },
         );
+        (self.part, self.hum) = (part, hum);
         ui.add_space(6.0);
         if learn {
             self.coach_panel(ui);
@@ -486,7 +529,7 @@ impl App {
         let pos = self.position_secs();
         let trace: &[Point] = match (&self.singing, &self.finished_take) {
             (Some(s), _) => &s.trace,
-            (None, Some(f)) if self.way == Way::Along => &f.trace,
+            (None, Some(f)) if self.way == Way::Along && f.part == self.part => &f.trace,
             _ => &[],
         };
         let key = self
@@ -509,7 +552,16 @@ impl App {
         let touch = widgets::melody(
             ui,
             &widgets::Melody {
-                notes: &self.map.notes,
+                notes: self.target(),
+                lead: if self.sung_part() == Part::Lead {
+                    &[]
+                } else {
+                    &self.map.notes
+                },
+                moves: match &self.finished_take {
+                    Some(f) if self.singing.is_none() && !trace.is_empty() => &f.moves,
+                    _ => &[],
+                },
                 words: &self.map.words,
                 trace,
                 key,
@@ -624,6 +676,8 @@ impl App {
         let average = f.lines.iter().map(|l| l.score).sum::<f32>() / f.lines.len().max(1) as f32;
         let mut hear = None;
         let (mut save, mut nudge, mut solo) = (false, 0.0, false);
+        let moves = (!f.moves.is_empty())
+            .then(|| f.moves.iter().map(|m| m.score).sum::<f32>() / f.moves.len() as f32);
         let undo = f.before.is_some();
         let chosen = self.selected.filter(|&i| self.retakeable(i).is_some());
         let (mut drill, mut again, mut back) = (None, None, false);
@@ -636,6 +690,11 @@ impl App {
                     if worst.is_some() {
                         ui.label(number(average, pass))
                             .on_hover_text("Part of the melody sung on the right note, any octave");
+                        if let Some(m) = moves {
+                            ui.label(RichText::new("Moves").weak());
+                            ui.label(number(m, pass))
+                                .on_hover_text("How cleanly you got from one note to the next");
+                        }
                         ui.add_space(6.0);
                     }
                     let playing = self.hearing_take && self.is_playing();
@@ -649,7 +708,11 @@ impl App {
                     solo = ui.switch(&mut self.only_me, "Voice only").changed();
                     let k = Key::new(if saved { "Saved" } else { "Save WAV" });
                     save = ui.add_enabled(ready && !saved, k).clicked();
-                    if let Some(i) = chosen {
+                    let low = worst.filter(|w| w.score < 80.0).map(|w| w.line);
+                    if let Some(i) = chosen.or(low) {
+                        if ui.key(format!("Learn line {}", i + 1)).clicked() {
+                            drill = Some(i);
+                        }
                         let k = Key::new(format!("Retake line {}", i + 1));
                         if ui.add_enabled(ready, k).clicked() {
                             again = Some(i);
@@ -668,23 +731,6 @@ impl App {
                         nudge = 0.03;
                     }
                 });
-                if let Some(w) = worst.filter(|w| w.score < 80.0) {
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Lowest").weak());
-                        let c = score_color(w.score, pass);
-                        ui.label(RichText::new(format!("{:.0}", w.score)).color(c));
-                        let text = self.lyrics.lines.get(w.line).map_or("", |l| &l.text);
-                        ui.label(text);
-                        ui.label(RichText::new(w.advice()).weak());
-                        if ui.key("Learn line").clicked() {
-                            drill = Some(w.line);
-                        }
-                        if ready && chosen != Some(w.line) && ui.key("Retake").clicked() {
-                            again = Some(w.line);
-                        }
-                    });
-                }
             },
         );
         ui.add_space(6.0);
@@ -1004,7 +1050,10 @@ impl App {
             if simple {
                 ui.switch(&mut self.extras, "Singer, key, speed");
             }
-            if wide && !simple {
+            if let Some(s) = &self.singing {
+                ui.label(RichText::new("Mic").weak());
+                widgets::meter(ui, s.mic.level() * 3.0, Vec2::new(200.0, 12.0));
+            } else if wide && !simple {
                 self.song_settings(ui, busy, quiet_ok, centre);
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -1016,7 +1065,8 @@ impl App {
                 ui.label(RichText::new("Volume").weak());
             });
         });
-        if (!wide && !th().simple) || (th().simple && self.extras) {
+        let open = if th().simple { self.extras } else { !wide };
+        if open && self.singing.is_none() {
             ui.add_space(4.0);
             ui.horizontal(|ui| self.song_settings(ui, busy, quiet_ok, centre));
         }
@@ -1220,8 +1270,11 @@ impl App {
                         .finished_take
                         .as_ref()
                         .filter(|_| self.way == Way::Along);
-                    let score = match take {
-                        Some(f) => f.lines.iter().find(|s| s.line == i).map(|s| s.score),
+                    let live = self.singing.as_ref().filter(|s| s.retake.is_none());
+                    let lines = live.map(|s| &s.scores).or(take.map(|f| &f.lines));
+                    let sung = lines.and_then(|l| l.iter().find(|s| s.line == i));
+                    let score = match lines {
+                        Some(_) => sung.map(|s| s.score),
                         None => self.progress.get(&(i as i64)).map(|p| p.best_score),
                     };
                     let on = self.selected == Some(i);
@@ -1269,6 +1322,9 @@ impl App {
                             });
                         }
                     } else if let Some(s) = score {
+                        if let Some(l) = sung.filter(|l| l.score < 80.0) {
+                            r.clone().on_hover_text(l.advice());
+                        }
                         p.text(
                             rect.right_center() - Vec2::new(8.0, 0.0),
                             egui::Align2::RIGHT_CENTER,

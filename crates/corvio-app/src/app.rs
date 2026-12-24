@@ -238,6 +238,11 @@ pub struct App {
     listed_line: Option<usize>,
     /// Nothing but the lyrics, over the whole screen.
     big_lyrics: bool,
+    /// The part to sing in Karaoke, and whether it is hummed along.
+    part: corvio_core::practice::harmony::Part,
+    hum: bool,
+    /// What the engine was last told to hum.
+    hummed: Option<corvio_core::practice::harmony::Part>,
     /// The last try in Learn and the lines it was for.
     last_score: Option<(AttemptScore, Unit)>,
 
@@ -524,6 +529,9 @@ impl App {
             checking: None,
             listed_line: None,
             big_lyrics: false,
+            part: Default::default(),
+            hum: false,
+            hummed: None,
             scrub: None,
             ab: [None; 2],
             pads: [None; 8],
@@ -634,6 +642,7 @@ impl App {
             .map(|e| (e.status().position(), self.is_playing()));
         if let Some(s) = &self.song {
             new.load(s.track.clone());
+            self.hummed = None;
         }
         self.playing.set_engine(new.link());
         self.engine = Some(new);
@@ -800,6 +809,7 @@ impl App {
             format: r.format,
         });
         self.start_song_map();
+        self.hummed = None;
         self.selected = self.pending_select.take();
         self.tap_sync = None;
         self.word_taps = None;
@@ -1689,6 +1699,7 @@ impl App {
         self.poll_background();
         self.update_song_map();
         self.tick_singing();
+        self.tick_hum();
         self.tick_delay_taps();
         if self.scrub.is_some() && !ctx.input(|i| i.pointer.any_down()) {
             self.end_scrub();

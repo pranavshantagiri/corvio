@@ -3,7 +3,8 @@
 //! One rule runs through it: yellow is the song, teal is you.
 
 use super::*;
-use corvio_core::practice::take::{self, LineScore, LivePitch, Note, Point, Take};
+use corvio_core::practice::harmony::{self, Part};
+use corvio_core::practice::take::{self, LineScore, LivePitch, Move, Note, Point, Take};
 
 #[derive(PartialEq, Clone, Copy)]
 pub(super) enum Way {
@@ -16,7 +17,10 @@ pub(super) enum Way {
 #[derive(Default)]
 pub(super) struct SongMap {
     pub(super) notes: Vec<Note>,
-    pub(super) notes_rx: Option<Receiver<Vec<Note>>>,
+    /// The parts above and below the melody.
+    pub(super) second: [Vec<Note>; 2],
+    pub(super) key: Option<harmony::Key>,
+    pub(super) notes_rx: Option<Receiver<Tune>>,
     pub(super) words: Vec<WordTick>,
     /// The lines `words` was made from.
     pub(super) made_from: Vec<lrc::LyricLine>,
@@ -25,6 +29,9 @@ pub(super) struct SongMap {
     /// The word finder at work, and the lines it was given.
     finder: Option<(Receiver<Vec<Vec<WordTick>>>, Vec<lrc::LyricLine>)>,
 }
+
+/// The melody, the parts above and below it, and the key.
+type Tune = (Vec<Note>, [Vec<Note>; 2], harmony::Key);
 
 /// A recording in progress.
 pub(super) struct Singing {
@@ -39,6 +46,9 @@ pub(super) struct Singing {
     pub(super) lead: Vec<f64>,
     pub(super) seen: u64,
     pub(super) heard: bool,
+    /// Scores of the lines sung so far, and how many lines are over.
+    pub(super) scores: Vec<LineScore>,
+    pub(super) over: usize,
     /// Singing part of the finished take again: the line, and the song time
     /// to replace.
     pub(super) retake: Option<(usize, f64, f64)>,
@@ -48,6 +58,9 @@ pub(super) struct Finished {
     pub(super) take: Take,
     pub(super) trace: Vec<Point>,
     pub(super) lines: Vec<LineScore>,
+    pub(super) moves: Vec<Move>,
+    /// The part that was sung.
+    pub(super) part: Part,
     pub(super) mix: Option<SharedTrack>,
     pub(super) rx: Option<Receiver<Analysis>>,
     pub(super) saved: Option<PathBuf>,
@@ -55,7 +68,7 @@ pub(super) struct Finished {
     pub(super) before: Option<Take>,
 }
 
-type Analysis = (Vec<Point>, Vec<LineScore>, SharedTrack);
+type Analysis = (Vec<Point>, Vec<LineScore>, Vec<Move>, SharedTrack);
 
 /// The microphone's own delay, which can't be measured, in seconds. The
 /// playback delay is already in the clock.
@@ -69,6 +82,15 @@ impl SongMap {
     fn set_words(&mut self, lines: Vec<Vec<WordTick>>) {
         self.counts = lines.iter().map(Vec::len).collect();
         self.words = lines.into_iter().flatten().collect();
+    }
+
+    /// The notes of a part.
+    pub(super) fn part(&self, part: Part) -> &[Note] {
+        match part {
+            Part::Lead => &self.notes,
+            Part::Above => &self.second[0],
+            Part::Below => &self.second[1],
+        }
     }
 
     /// The words of lines `a` to `b`.
@@ -108,8 +130,13 @@ impl App {
         let Some(s) = &self.song else { return };
         let (tx, rx) = channel();
         let (guide, env, sr) = (s.guide.clone(), s.vocal_env.clone(), s.sample_rate);
+        let track = s.track.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(take::melody(&guide, sr, &env));
+            let lead = take::melody(&guide, sr, &env);
+            let chroma = harmony::chroma(&track.original);
+            let key = harmony::Key::find(&chroma, &lead);
+            let second = [Part::Above, Part::Below].map(|p| harmony::part(&lead, key, &chroma, p));
+            let _ = tx.send((lead, second, key));
         });
         self.map = SongMap {
             notes_rx: Some(rx),
@@ -121,7 +148,8 @@ impl App {
 
     pub(super) fn update_song_map(&mut self) {
         if let Some(Ok(n)) = self.map.notes_rx.as_ref().map(|rx| rx.try_recv()) {
-            self.map.notes = n;
+            (self.map.notes, self.map.second) = (n.0, n.1);
+            self.map.key = Some(n.2);
             self.map.notes_rx = None;
         }
         let Some(s) = &self.song else { return };
@@ -300,6 +328,8 @@ impl App {
             lead: Vec::new(),
             seen,
             heard: false,
+            scores: Vec::new(),
+            over: 0,
             retake: None,
         });
         true
@@ -330,6 +360,7 @@ impl App {
             }
             _ => false,
         };
+        self.score_live(pos);
         if ended {
             self.stop_singing();
         }
@@ -337,9 +368,10 @@ impl App {
             .finished_take
             .as_ref()
             .and_then(|f| f.rx.as_ref()?.try_recv().ok());
-        if let (Some((trace, lines, mix)), Some(f)) = (done, &mut self.finished_take) {
+        if let (Some((trace, lines, moves, mix)), Some(f)) = (done, &mut self.finished_take) {
             f.trace = trace;
             f.lines = lines;
+            f.moves = moves;
             f.mix = Some(mix.clone());
             f.rx = None;
             if self.hearing_take {
@@ -347,11 +379,43 @@ impl App {
                 if let Some(e) = &mut self.engine {
                     let at = e.status().position();
                     e.load(mix);
+                    self.hummed = None;
                     e.send(Command::Seek(at));
                     e.send(Command::Play);
                 }
             }
         }
+    }
+
+    /// Score each line from the live pitch as soon as it is over. The final
+    /// score comes from the whole recording and may differ a little.
+    fn score_live(&mut self, pos: f64) {
+        let spans = self.lyrics.lines.iter();
+        let spans = spans
+            .filter(|l| l.end.is_some_and(|e| e + 0.2 < pos))
+            .count();
+        if self.singing.as_ref().is_none_or(|s| s.over == spans) {
+            return;
+        }
+        let part = self.map.part(self.part);
+        let Some(s) = &mut self.singing else { return };
+        s.over = spans;
+        let so_far = Take {
+            voice: Arc::new(Vec::new()),
+            voice_sr: s.mic.sample_rate(),
+            start: s.start,
+            end: pos,
+            speed: s.speed,
+            key: self.pitch,
+            shift: 0.0,
+        };
+        let spans: Vec<_> = self
+            .lyrics
+            .lines
+            .iter()
+            .map(|l| (l.start.unwrap_or(-1.0), l.end.unwrap_or(-1.0)))
+            .collect();
+        s.scores = so_far.score(&s.trace, part, &spans);
     }
 
     pub(super) fn stop_singing(&mut self) {
@@ -408,6 +472,8 @@ impl App {
             },
             trace: s.trace,
             lines: Vec::new(),
+            moves: Vec::new(),
+            part: self.part,
             mix: None,
             rx: None,
             saved: None,
@@ -422,21 +488,26 @@ impl App {
             return;
         };
         let (tx, rx) = channel();
-        let (t, notes, track) = (f.take.clone(), self.map.notes.clone(), song.track.clone());
+        let (t, part, track) = (f.take.clone(), f.part, song.track.clone());
+        let (notes, lead) = (self.map.part(part).to_vec(), self.map.notes.clone());
         let spans: Vec<_> = (0..self.lyrics.lines.len())
             .map(|i| self.lyrics.span(i).unwrap_or((-1.0, -1.0)))
             .collect();
         let quiet = song.karaoke_ok;
         std::thread::spawn(move || {
             let pitch = t.pitch();
-            let lines = t.score(&pitch, &notes, &spans);
+            let mut lines = t.score(&pitch, &notes, &spans);
+            if part != Part::Lead {
+                t.find_slips(&pitch, &notes, &lead, &spans, &mut lines);
+            }
+            let moves = t.moves(&pitch, &notes);
             // Your own voice over the quiet-singer version, where there is one.
             let mix = Arc::new(if quiet {
                 t.mix(&karaoke::make_karaoke(&track.original).0)
             } else {
                 t.mix(&track.original)
             });
-            let _ = tx.send((pitch, lines, mix));
+            let _ = tx.send((pitch, lines, moves, mix));
         });
         f.rx = Some(rx);
         f.saved = None;
@@ -448,6 +519,7 @@ impl App {
         };
         if !self.hearing_take {
             self.hearing_take = true;
+            self.hummed = None;
             if let Some(e) = &mut self.engine {
                 e.load(mix);
             }
@@ -475,7 +547,45 @@ impl App {
         self.send(Command::SetSpeed(self.speed));
         self.send(Command::SetPitch(self.pitch as f64));
         self.send(Command::SetVocal(self.vocal));
+        self.hummed = None;
         self.apply_loop();
+    }
+
+    /// The notes to sing now.
+    pub(super) fn target(&self) -> &[Note] {
+        self.map.part(self.sung_part())
+    }
+
+    pub(super) fn sung_part(&self) -> Part {
+        if self.way == Way::Along {
+            self.part
+        } else {
+            Part::Lead
+        }
+    }
+
+    /// Have the engine hum the chosen part, or stop it.
+    pub(super) fn tick_hum(&mut self) {
+        let on = self.hum
+            && self.way == Way::Along
+            && self.tab == Tab::Practice
+            && !self.hearing_take
+            && !self.map.busy();
+        let want = on.then_some(self.part);
+        if want == self.hummed {
+            return;
+        }
+        let Some(song) = &self.song else { return };
+        let rate = song.sample_rate as f64;
+        let tones = want.map(|p| {
+            let one = |n: &Note| {
+                let hz = 440.0 * 2f32.powf((n.midi - 69) as f32 / 12.0);
+                (n.start * rate, n.end * rate, hz)
+            };
+            Arc::new(self.map.part(p).iter().map(one).collect::<Vec<_>>())
+        });
+        self.send(Command::Hum(tones));
+        self.hummed = want;
     }
 
     /// Song time and speed of the recording being played back, if any.

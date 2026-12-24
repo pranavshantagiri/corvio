@@ -4,6 +4,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### A second voice in Karaoke, and a voice line that stands out
+
+**What:** the Melody bar has the song's key, Lead, Above and Below, and Guide, which hums the chosen part. The lead stays visible as outlines. The take shows a score for the moves between notes, with a dot at each: green if clean, red if not. Your voice is drawn with a dark rim, ends in a dot at the playhead, and a line from the dot to the note shows how far off it is. Each line gets its score as soon as it is over. While recording, a meter shows that the microphone hears you. The take needs one row instead of two.
+
+**Why:** Phase 6, and a review of pictures of every screen by a second agent, which found the voice line to be the weakest thing on the board, though it is the point of it.
+
+**Result:** the made-up singer from `make_demo.py` gets 87 for the notes and 75 for the moves of the demo's first line.
+
+**Known:** a line's score while recording comes from the live pitch, and the final one from the whole recording, so they may differ a little. The guide has no volume of its own.
+
+**Not tested:** with a real voice, a real microphone, or by ear.
+
 ### Harmony, the part without a screen
 
 **What:** the core finds a song's key, writes a second voice about a third above or below the lead that fits the scale and the chord sounding at that moment, and can hum it along with the song. It notices when a singer slips onto the lead, and judges each move between two notes: clean, late, past the note, a slow slide, or never there. **Nothing of this is on the screen yet.**
