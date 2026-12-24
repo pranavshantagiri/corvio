@@ -940,9 +940,7 @@ impl App {
         }
         // Notes, scores and own words may have moved with their lines.
         self.reload_song_data();
-        let sing = self.dub.sing;
-        self.load_dub();
-        self.dub.sing = sing;
+        self.follow_lyrics();
     }
 
     fn start_dict_load(&mut self, path: PathBuf) {

@@ -4,6 +4,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Dub: no word of yours is hidden or lost
+
+**What:** words whose line is gone from the lyrics are listed under "Other lines" and can be edited. They are never put on an instrumental line. If saving fails, Corvio says so and tries again; if the saved words cannot be read, they are not written over. Without a library, replacing the lyrics no longer empties them.
+
+Scales allow for a singer who follows the tone a little late, and for the 0.05 s the pitch finder lags. The word keys in Recall are centred.
+
+**Why:** a second review found that the last repair kept such words but showed them nowhere.
+
+**Checked:** by tests for moved lines and late singers, on the screen with a line that is gone, and with pictures of Recall in both themes. Failing to save or read was not tried out.
+
 ### Player: the queue could stop between songs
 
 **What:** the next song now always starts. Before, playback could end for good when a song was over before the next one had been read, as with very short songs, a slow disk or a busy computer.

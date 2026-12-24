@@ -210,15 +210,17 @@ impl App {
         let inside = egui::StrokeKind::Inside;
         ui.painter().rect(seat, t.corner, t.panel, line, inside);
         let e = ui.put(seat.shrink(5.0), edit);
-        let words: f32 = self
-            .recall
-            .choices
-            .iter()
-            .map(|w| w.chars().count())
-            .sum::<usize>() as f32;
         ui.add_space(10.0);
         // Centred by hand: a wrapped row does not centre itself.
-        let guess = words * 9.0 + self.recall.choices.len() as f32 * 30.0;
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let gaps = ui.spacing().item_spacing.x + 2.0 * ui.spacing().button_padding.x;
+        let choices = self.recall.choices.iter();
+        let guess: f32 = choices
+            .map(|w| {
+                let g = ui.painter().layout_no_wrap(w.clone(), font.clone(), t.text);
+                g.size().x + gaps
+            })
+            .sum();
         let side = ((ui.available_width() - guess) * 0.5).max(0.0);
         ui.horizontal_wrapped(|ui| {
             ui.add_space(side);

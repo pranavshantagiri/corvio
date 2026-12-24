@@ -18,6 +18,8 @@ pub(super) struct Dub {
     made: Option<(u64, usize)>,
     /// Goes up with every change.
     edits: u64,
+    /// The saved words could not be read, so they must not be written over.
+    unread: bool,
     /// Changed, and not yet saved, since then.
     unsaved: Option<std::time::Instant>,
 }
@@ -33,22 +35,51 @@ impl App {
         };
         let id = self.song.as_ref().and_then(|s| s.id);
         if let (Some(st), Some(id)) = (&self.store, id) {
-            self.dub.lines = st.dub(id).unwrap_or_default();
+            match st.dub(id) {
+                Ok(lines) => self.dub.lines = lines,
+                Err(_) => self.dub.unread = true,
+            }
+        }
+    }
+
+    /// The lyrics were replaced, and the saved words moved with their lines.
+    pub(super) fn follow_lyrics(&mut self) {
+        let id = self.song.as_ref().and_then(|s| s.id);
+        let (Some(st), Some(id)) = (&self.store, id) else {
+            return;
+        };
+        if let (Ok(lines), None) = (st.dub(id), self.dub.unsaved) {
+            self.dub.lines = lines;
+            self.dub.edits += 1;
         }
     }
 
     pub(super) fn save_dub(&mut self) {
-        if self.dub.unsaved.take().is_none() {
+        if self.dub.unsaved.is_none() || self.dub.unread {
             return;
         }
         let id = self.song.as_ref().and_then(|s| s.id);
         if let (Some(st), Some(id)) = (&self.store, id) {
-            let _ = st.set_dub(id, &self.dub.lines);
+            match st.set_dub(id, &self.dub.lines) {
+                Ok(()) => self.dub.unsaved = None,
+                Err(e) => {
+                    // Try again in a second.
+                    self.dub.unsaved = Some(std::time::Instant::now());
+                    self.status = format!("Could not save your words: {e}");
+                }
+            }
         }
     }
 
     pub(super) fn has_dub(&self) -> bool {
         self.dub.lines.iter().any(|l| !l.trim().is_empty())
+    }
+
+    /// What you wrote for a line that is sung.
+    fn own_line(&self, i: usize) -> Option<&str> {
+        let sung = self.lyrics.lines.get(i).is_some_and(|l| has_words(&l.text));
+        let own = self.dub.lines.get(i).filter(|_| sung)?;
+        (!own.trim().is_empty()).then_some(own)
     }
 
     /// Karaoke is showing your words.
@@ -58,8 +89,7 @@ impl App {
 
     /// Your line, if there is one and it is wanted now.
     pub(super) fn line_text(&self, i: usize) -> &str {
-        let own = self.dub.lines.get(i).filter(|_| self.singing_dub());
-        match own.filter(|l| !l.trim().is_empty()) {
+        match self.own_line(i).filter(|_| self.singing_dub()) {
             Some(l) => l,
             None => self.lyrics.lines.get(i).map_or("", |l| &l.text),
         }
@@ -95,7 +125,7 @@ impl App {
         let all = 0..self.lyrics.lines.len();
         let words = all.flat_map(|i| {
             let old = self.map.unit(i, i);
-            match self.dub.lines.get(i).filter(|l| !l.trim().is_empty()) {
+            match self.own_line(i) {
                 Some(l) => dub::retime(&old, l, lang),
                 None => old,
             }
@@ -109,6 +139,10 @@ impl App {
             ui.label(RichText::new("No lyrics").weak());
             return;
         }
+        if self.dub.unread {
+            ui.label(RichText::new("Your words could not be read").weak());
+            return;
+        }
         let t = th();
         let lang = self.language();
         // Never shorter: there may be lines whose place is gone.
@@ -117,6 +151,7 @@ impl App {
         let playing = self.lyrics.line_at(self.position_secs());
         let (mut hear, mut next) = (None, None);
         let field = |i: usize| egui::Id::new(("dub line", i));
+        let lyrics = &self.lyrics.lines;
         egui::ScrollArea::vertical()
             .auto_shrink([false; 2])
             .show(ui, |ui| {
@@ -169,6 +204,27 @@ impl App {
                     });
                     ui.add_space(8.0);
                 }
+                // Words whose line is gone from the lyrics.
+                let sung = |i: usize| lyrics.get(i).is_some_and(|l| has_words(&l.text));
+                let mut first = true;
+                for (i, own) in self.dub.lines.iter_mut().enumerate() {
+                    let typing = ui.memory(|m| m.has_focus(field(i)));
+                    if sung(i) || own.trim().is_empty() && !typing {
+                        continue;
+                    }
+                    if std::mem::take(&mut first) {
+                        ui.label(RichText::new("Other lines").color(t.weak));
+                    }
+                    let edit = egui::TextEdit::singleline(own)
+                        .id(field(i))
+                        .font(widgets::lyric_font(17.0))
+                        .margin(Vec2::new(8.0, 4.0))
+                        .desired_width((ui.available_width() - 90.0).max(120.0));
+                    if ui.add(edit).changed() {
+                        self.dub.edits += 1;
+                        self.dub.unsaved = Some(std::time::Instant::now());
+                    }
+                }
             });
         if let Some(i) = hear.filter(|&i| self.lyrics.span(i).is_some()) {
             self.selected = Some(i);
@@ -219,11 +275,10 @@ impl App {
 
     fn save_subtitles(&mut self) {
         let Some(song) = &self.song else { return };
-        let lines = self.lyrics.lines.iter().zip(&self.dub.lines).enumerate();
-        let lines = lines.filter_map(|(i, (l, own))| {
+        let lines = self.lyrics.lines.iter().enumerate();
+        let lines = lines.filter_map(|(i, l)| {
             let (a, b) = self.lyrics.span(i)?;
-            let text = if own.trim().is_empty() { &l.text } else { own };
-            Some((a, b, text.as_str()))
+            Some((a, b, self.own_line(i).unwrap_or(&l.text)))
         });
         let text = dub::srt(lines);
         if text.is_empty() {
@@ -282,6 +337,10 @@ mod tests {
             let mut app = look.app.state_mut().app();
             app.set_lyrics_text("[00:01.00]New\n[00:02.60]Sing it back to me\n", true);
             assert_eq!(app.dub.lines[1], "Bring it home to tea");
+            // A line that is gone, and an instrumental one in its place.
+            app.set_lyrics_text("[00:01.00]New\n[00:02.60]...\n", true);
         }
+        look.run("click:Dub;wait:0.1");
+        assert!(look.shows("Other lines") && look.shows("Bring it home to tea"));
     }
 }

@@ -57,9 +57,11 @@ pub fn nearest(map: &[Option<usize>], line: usize, new_len: usize) -> usize {
 }
 
 /// Move texts written line by line to their new lines. One whose line is gone
-/// goes to the closest free line after it, or beyond the end; none is lost.
-pub fn move_texts(map: &[Option<usize>], texts: &[String], new_len: usize) -> Vec<String> {
-    let mut out = vec![String::new(); new_len];
+/// goes to the closest free line after it that has words, or beyond the end;
+/// none is lost.
+pub fn move_texts(map: &[Option<usize>], texts: &[String], new: &[&str]) -> Vec<String> {
+    let mut out = vec![String::new(); new.len()];
+    let sung = |i: usize| new.get(i).is_none_or(|l| !key(l).is_empty());
     let written = || texts.iter().enumerate().filter(|t| !t.1.trim().is_empty());
     let to = |i: usize| map.get(i).copied().flatten();
     for (i, t) in written() {
@@ -68,8 +70,8 @@ pub fn move_texts(map: &[Option<usize>], texts: &[String], new_len: usize) -> Ve
         }
     }
     for (i, t) in written().filter(|t| to(t.0).is_none()) {
-        let mut at = nearest(map, i, new_len);
-        while out.get(at).is_some_and(|x| !x.is_empty()) {
+        let mut at = nearest(map, i, new.len());
+        while !sung(at) || out.get(at).is_some_and(|x| !x.is_empty()) {
             at += 1;
         }
         if at >= out.len() {
@@ -88,10 +90,12 @@ mod tests {
     fn written_lines_are_never_lost() {
         let old = ["one", "two", "three", "four"];
         let texts: Vec<String> = ["A", "B", "C", "D"].map(String::from).to_vec();
-        let moved = |new: &[&str]| move_texts(&line_map(&old, new), &texts, new.len());
+        let moved = |new: &[&str]| move_texts(&line_map(&old, new), &texts, new);
         assert_eq!(moved(&["zero", "one", "two", "three", "four"])[1..], texts);
         // Two lines are left: what stood under the others stays, in order.
         assert_eq!(moved(&["one", "four"]), ["A", "D", "B", "C"]);
+        // An instrumental line is no place for words.
+        assert_eq!(moved(&["one", "", "four"]), ["A", "", "D", "B", "C"]);
     }
 
     #[test]

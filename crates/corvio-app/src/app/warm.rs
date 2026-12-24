@@ -39,7 +39,8 @@ const USUAL: (i32, i32) = (48, 67);
 /// left out: there the microphone may hear the piano instead of you.
 fn hit(trace: &[Point], n: &Note) -> bool {
     let from = trace.partition_point(|p| p.0 < n.start + 0.15);
-    let to = trace.partition_point(|p| p.0 < n.end);
+    // Who follows the tone is a little late.
+    let to = trace.partition_point(|p| p.0 < n.end + 0.1);
     let target = n.midi as f32;
     let on = |p: &Point| (take::fold(p.1, target) - target).abs() < 0.6;
     let on_time: f64 = trace[from..to]
@@ -92,7 +93,8 @@ impl App {
         let w = &mut self.warm;
         let now = w.began.elapsed().as_secs_f64();
         if let Some(p) = live {
-            w.trace.push((now, p));
+            // The pitch is that of the last tenth of a second.
+            w.trace.push((now - 0.05, p));
         }
         if w.notes.is_empty() {
             w.finder.feed(now, live);
@@ -109,7 +111,7 @@ impl App {
             strike = Some(w.notes[w.struck].midi);
             w.struck += 1;
         }
-        while w.notes.get(w.over).is_some_and(|n| n.end + 0.05 <= now) {
+        while w.notes.get(w.over).is_some_and(|n| n.end + 0.15 <= now) {
             w.hit += hit(&w.trace, &w.notes[w.over]) as usize;
             w.over += 1;
         }
@@ -296,6 +298,8 @@ mod tests {
             !hit(&sing(&|t| if t < 1.15 { 60.0 } else { 63.0 }), &n),
             "only the piano"
         );
+        let late = |t: f64| if t < 1.25 { 55.0 } else { 60.0 };
+        assert!(hit(&sing(&late), &n), "a quarter of a second late");
         assert!(!hit(&[], &n));
     }
 

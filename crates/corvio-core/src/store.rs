@@ -368,7 +368,7 @@ impl Store {
         }
         let texts = self.dub(id)?;
         if !texts.is_empty() {
-            self.set_dub(id, &remap::move_texts(&map, &texts, new.len()))?;
+            self.set_dub(id, &remap::move_texts(&map, &texts, &new))?;
         }
         Ok(())
     }
