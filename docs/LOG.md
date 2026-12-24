@@ -4,6 +4,14 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Player: the end of a song is counted, not guessed
+
+**What:** the engine counts the songs that came to their own end. Only that starts the next song.
+
+**Why:** the repair before this one judged by the position and the time since the last hand-over. Playing only the last line of a song could then skip to the next song, and a song opened paused could be skipped.
+
+**Checked:** the queue tests five times in a row. Playing a last line on its own was not tried in a test.
+
 ### Karaoke: several voices of yours together
 
 **What:** "Add voice" in the Take panel records a further voice, up to eight. With two or more there is a row for each: a name you can change, its score, Mute, volume and Delete. All are heard together over the backing and saved as one WAV. The voice chosen by its number is the one whose line, score and delay are shown. In Dusk the rows are behind "Voices".

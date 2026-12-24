@@ -150,6 +150,7 @@ pub struct EngineStatus {
     playing: AtomicBool,
     loaded: AtomicBool,
     segments_finished: AtomicU64,
+    ended: AtomicU64,
     /// How often one song has gone over into the next by itself.
     followed: AtomicU64,
     /// Output peak of the last callback, as f32 bits.
@@ -166,6 +167,7 @@ impl Default for EngineStatus {
             playing: AtomicBool::new(false),
             loaded: AtomicBool::new(false),
             segments_finished: AtomicU64::new(0),
+            ended: AtomicU64::new(0),
             followed: AtomicU64::new(0),
             peak: AtomicU32::new(0),
         }
@@ -227,6 +229,12 @@ impl EngineStatus {
         self.segments_finished.load(Ordering::Acquire)
     }
     /// Counts the songs that began by themselves after another.
+    /// Songs that came to their own end with nothing to go on with. A line
+    /// played by itself is not counted, even the last one.
+    pub fn ended(&self) -> u64 {
+        self.ended.load(Ordering::Acquire)
+    }
+
     pub fn followed(&self) -> u64 {
         self.followed.load(Ordering::Acquire)
     }
@@ -262,6 +270,8 @@ pub struct Renderer {
     running: bool,
     /// A segment ended in this block; told once the block is done.
     finished: bool,
+    /// It is the end of the song, not of a region.
+    over: bool,
     gain: f32,
     gain_step: f32,
     finish_after_fade: bool,
@@ -319,6 +329,7 @@ impl Renderer {
             volume: 1.0,
             running: false,
             finished: false,
+            over: false,
             gain: 0.0,
             // 8 ms fades.
             gain_step: 1.0 / (0.008 * device_rate as f32),
@@ -541,6 +552,7 @@ impl Renderer {
                         RegionMode::Once => {
                             if self.running {
                                 self.running = false;
+                                self.over = false;
                                 self.finish_after_fade = true;
                             }
                         }
@@ -549,6 +561,7 @@ impl Renderer {
             }
             if pos >= len as f64 && self.running && self.next.is_none() {
                 self.running = false;
+                self.over = true;
                 self.finish_after_fade = true;
             }
             w.hop(self.vocal.of(track));
@@ -670,6 +683,9 @@ impl Renderer {
         if std::mem::take(&mut self.finished) {
             let ends = &self.status.segments_finished;
             ends.fetch_add(1, Ordering::Release);
+            if self.over {
+                self.status.ended.fetch_add(1, Ordering::Release);
+            }
         }
         self.status.peak.store(peak.to_bits(), Ordering::Relaxed);
     }

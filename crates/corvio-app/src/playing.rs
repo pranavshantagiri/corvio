@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use corvio_core::audio::{
     buffer::SharedTrack,
@@ -32,7 +32,6 @@ pub struct State {
     ready: Option<Ready>,
     /// The engine has `ready` and goes on with it by itself.
     sent: bool,
-    sent_at: Option<Instant>,
     /// Taken back from the engine, which may just have begun it.
     late: Option<Ready>,
     /// Open this.
@@ -44,7 +43,7 @@ pub struct State {
     pub arrived: Option<Box<LoadResult>>,
     pub trouble: Option<String>,
     followed: u64,
-    finished: u64,
+    ended: u64,
     /// The song ended before the next was ready, which then plays at once.
     waiting: bool,
     #[cfg(windows)]
@@ -99,7 +98,7 @@ impl Playing {
     pub fn set_engine(&self, link: Link) {
         let mut s = self.state();
         s.followed = link.status().followed();
-        s.finished = link.status().segments_finished();
+        s.ended = link.status().ended();
         s.sent = false;
         s.link = Some(link);
     }
@@ -243,7 +242,10 @@ impl Shared {
             s.play = play;
         }
         match what {
-            Press::Pause => link.send(Command::Pause),
+            Press::Pause => {
+                s.waiting = false;
+                link.send(Command::Pause)
+            }
             Press::Toggle if playing => link.send(Command::Pause),
             Press::Play | Press::Toggle if s.now.is_some() && !s.opening => {
                 let end = s.now.as_ref().map_or(0.0, |n| n.1.original.duration_secs());
@@ -297,17 +299,11 @@ impl Shared {
             }
         }
         s.late = None;
-        let finished = link.status().segments_finished();
-        if finished != s.finished {
-            s.finished = finished;
-            // A single line can end too; that is not the end of the song.
-            let end = s.now.as_ref().map_or(0.0, |n| n.1.original.duration_secs());
-            // Handed over a moment ago, the next song may have come too late: a
-            // stopped engine does not go on. Handed over long ago, it was only
-            // a line that ended.
-            let just_now = |t: Instant| t.elapsed() < Duration::from_secs(2);
-            let late = !s.sent || s.sent_at.is_some_and(just_now);
-            s.waiting = !s.hold && late && s.at() > end - 0.3;
+        let ended = link.status().ended();
+        if ended != s.ended {
+            s.ended = ended;
+            s.waiting = !s.hold;
+            // It came too late: a stopped engine does not go on.
             if s.waiting && std::mem::take(&mut s.sent) {
                 link.follow(None);
             }
@@ -343,6 +339,8 @@ impl Shared {
                     }
                     s.sent = false;
                     s.followed = link.status().followed();
+                    s.ended = link.status().ended();
+                    s.waiting = false;
                     s.begin(r);
                 }
                 Err(e) => s.trouble = Some(e),
@@ -403,7 +401,6 @@ impl Shared {
             if let (Some(r), Some(link)) = (&s.ready, &s.link) {
                 link.follow(Some(r.track.clone()));
                 s.sent = true;
-                s.sent_at = Some(Instant::now());
             }
         }
         #[cfg(windows)]
