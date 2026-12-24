@@ -5,6 +5,8 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use super::*;
+use corvio_core::audio::buffer::AudioBuffer;
+use corvio_core::audio::engine::Beside;
 use corvio_core::practice::harmony::{self, Part};
 use corvio_core::practice::keep;
 use corvio_core::practice::take::{self, LineScore, LivePitch, Move, Note, Point, Take};
@@ -57,6 +59,8 @@ pub(super) struct Singing {
     /// The file it goes to meanwhile, and the delay to note in it.
     pub(super) cut: Option<PathBuf>,
     pub(super) shift: Arc<AtomicU64>,
+    /// The other voices, being mixed to be heard.
+    others: Option<Receiver<Beside>>,
     pub(super) seen: u64,
     pub(super) heard: bool,
     /// Scores of the lines sung so far, and how many lines are over.
@@ -298,6 +302,7 @@ impl App {
             if let Some(s) = &mut self.singing {
                 (s.key, s.add) = (key, add);
             }
+            self.hear_others(add);
             self.status = "Recording. Use headphones.".into();
         }
     }
@@ -321,6 +326,44 @@ impl App {
     }
 
     /// The speed and key now heard.
+    /// While recording, play the voices there are, but not the one that is to
+    /// be replaced. Muted ones stay silent.
+    fn hear_others(&mut self, all: bool) {
+        let v = &self.voices;
+        let others = v.all.iter().enumerate();
+        let others = others.filter(|(i, f)| (all || *i != v.now) && !f.mute && f.volume > 0.0);
+        let others: Vec<_> = others.map(|(_, f)| (f.take.clone(), f.volume)).collect();
+        let Some(first) = others.first() else { return };
+        let speed = first.0.speed;
+        if let Some(m) = v.mix.as_ref().filter(|_| all && v.ready()) {
+            let (track, start) = (m.track.clone(), m.start);
+            self.send(Command::With(Some(Beside {
+                track,
+                start,
+                speed,
+            })));
+            return;
+        }
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let start = others.iter().map(|t| t.0.start).fold(f64::MAX, f64::min);
+            let end = others.iter().map(|t| t.0.end).fold(0.0, f64::max);
+            let (sr, secs) = (others[0].0.voice_sr, (end - start) / speed);
+            let mut x = take::alone(sr, (secs * sr as f64) as usize, start, &others);
+            let peak = x.iter().fold(1f32, |m, x| m.max(x.abs()));
+            x.iter_mut().for_each(|x| *x /= peak);
+            let track = Arc::new(Track::new(AudioBuffer::mono(sr, x), Quiet::Same));
+            let _ = tx.send(Beside {
+                track,
+                start,
+                speed,
+            });
+        });
+        if let Some(s) = &mut self.singing {
+            s.others = Some(rx);
+        }
+    }
+
     pub(super) fn heard_pace(&self) -> (f64, i32) {
         match (&self.singing, self.voices.pace()) {
             (Some(s), _) => (s.speed, s.key),
@@ -362,6 +405,7 @@ impl App {
                 s.key = key;
                 s.retake = Some(Retake { line, from, to });
             }
+            self.hear_others(false);
             self.selected = Some(line);
             self.status = match to {
                 Some(_) => format!("Line {} again. Use headphones.", line + 1),
@@ -425,6 +469,7 @@ impl App {
             lead: Vec::new(),
             cut,
             shift,
+            others: None,
             seen,
             heard: false,
             scores: Vec::new(),
@@ -439,6 +484,10 @@ impl App {
             let mut buf = Vec::new();
             m.drain(&mut buf);
             live.feed(&buf);
+        }
+        let others = self.singing.as_ref().and_then(|s| s.others.as_ref());
+        if let Some(b) = others.and_then(|r| r.try_recv().ok()) {
+            self.send(Command::With(Some(b)));
         }
         let pos = self.position_secs();
         let playing = self.is_playing();
@@ -528,6 +577,7 @@ impl App {
         let mut cut = Discard(s.cut.take());
         self.send(Command::Pause);
         self.send(Command::SetRegion(None));
+        self.send(Command::With(None));
         s.lead.sort_by(f64::total_cmp);
         let lead = s.lead.get(s.lead.len() / 2).copied().unwrap_or(0.0);
         let sr = s.mic.sample_rate();

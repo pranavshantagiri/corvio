@@ -6,6 +6,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::audio::buffer::{AudioBuffer, Quiet, Track};
+use crate::audio::engine::SONG_UNDER_VOICES;
 use crate::dsp::wsola;
 use crate::dsp::yin::{hz_to_midi, yin, YinConfig};
 use crate::lyrics::align::RATE;
@@ -466,12 +467,8 @@ fn between(x: &[f32], pos: f64) -> f32 {
     }
 }
 
-/// Voices, each this loud, over a [`backing`] that begins at `start`. All were
-/// sung at its speed and key. `original` of the result is everything; without
-/// the singer it is the voices alone, so the player can switch between them
-/// while playing.
-pub fn sum(backing: &AudioBuffer, start: f64, voices: &[(Take, f32)]) -> Track {
-    let (sr, n) = (backing.sample_rate, backing.len());
+/// `n` samples of these voices, each this loud, from `start` in the song on.
+pub fn alone(sr: u32, n: usize, start: f64, voices: &[(Take, f32)]) -> Vec<f32> {
     let mut alone = vec![0f32; n];
     for (t, volume) in voices.iter().filter(|v| v.1 > 0.0) {
         // Bring it to a steady level whatever the microphone gain is.
@@ -487,10 +484,25 @@ pub fn sum(backing: &AudioBuffer, start: f64, voices: &[(Take, f32)]) -> Track {
             *x += between(&t.voice, first + i as f64 * step) * gain;
         }
     }
+    alone
+}
+
+/// Voices, each this loud, over a [`backing`] that begins at `start`. All were
+/// sung at its speed and key. `original` of the result is everything; without
+/// the singer it is the voices alone, so the player can switch between them
+/// while playing.
+pub fn sum(backing: &AudioBuffer, start: f64, voices: &[(Take, f32)]) -> Track {
+    let sr = backing.sample_rate;
+    let mut alone = alone(sr, backing.len(), start, voices);
     let mut both: Vec<Vec<f32>> = backing
         .channels
         .iter()
-        .map(|c| c.iter().zip(&alone).map(|(b, v)| b * 0.6 + v).collect())
+        .map(|c| {
+            c.iter()
+                .zip(&alone)
+                .map(|(b, v)| b * SONG_UNDER_VOICES + v)
+                .collect()
+        })
         .collect();
     // Turned down as a whole when too loud, not cut off at the top.
     let all = both.iter().flatten().chain(&alone);

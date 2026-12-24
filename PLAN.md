@@ -127,7 +127,7 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Keep the voices of a song when another is opened or Corvio is closed
 - [x] Write the recording to the disk while singing, on a thread of its own: safe from a crash and a minimised window
 - [x] List the voices taken away in the last 7 days, to put them back
-- [ ] Hear the earlier voices while recording a further one
+- [x] Hear the earlier voices while recording a further one
 - [ ] Dub: video clips; correct a syllable count by hand
 
 ## Phase 7: Band (design 8, R9)

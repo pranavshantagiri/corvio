@@ -69,6 +69,15 @@ pub enum RegionMode {
 /// What the audio thread hands back to be freed elsewhere.
 type Garbage = (Option<SharedTrack>, Option<Box<Wsola>>, Option<Tones>);
 
+/// Voices to be heard beside the song: what is heard of the track without the
+/// singer. It has the speed and key in it already.
+pub struct Beside {
+    pub track: SharedTrack,
+    /// Where in the song it begins, in seconds, and at what speed it was sung.
+    pub start: f64,
+    pub speed: f64,
+}
+
 /// Notes for the engine to hum: from and to in source frames, and hertz.
 pub type Tones = Arc<Vec<(f64, f64, f32)>>;
 
@@ -111,6 +120,9 @@ pub enum Command {
     /// Hum these notes along with the song, in its key and at its speed, until
     /// told otherwise or another song begins.
     Hum(Option<Tones>),
+    /// Play these voices along with the song, until told otherwise or another
+    /// song begins. The song is turned down for them as in a finished mix.
+    With(Option<Beside>),
 }
 
 /// Which part of the song is heard when. Written once per audio block.
@@ -243,6 +255,9 @@ impl EngineStatus {
     }
 }
 
+/// How loud the song is with recorded voices over it.
+pub const SONG_UNDER_VOICES: f32 = 0.6;
+
 /// Lives inside the audio callback.
 pub struct Renderer {
     track: Option<SharedTrack>,
@@ -301,6 +316,12 @@ pub struct Renderer {
     hum_at: f32,
     hum_step: f32,
     hum: f32,
+
+    // The voices beside the song, the next frame of them, and how loud.
+    beside: Option<Beside>,
+    beside_at: f64,
+    beside_gain: f32,
+    beside_leaves: bool,
 }
 
 impl Renderer {
@@ -352,6 +373,10 @@ impl Renderer {
             hum_at: 0.0,
             hum_step: 0.0,
             hum: 0.0,
+            beside: None,
+            beside_at: 0.0,
+            beside_gain: 0.0,
+            beside_leaves: false,
         }
     }
 
@@ -366,8 +391,12 @@ impl Renderer {
                 Command::Level(on) => self.level = Level(on),
                 Command::Equalise(db) => self.eq.set(&db),
                 Command::Hum(tones) => self.set_tones(tones),
+                // They fade out first.
+                Command::With(None) => self.beside_leaves = true,
+                Command::With(voices) => self.set_beside(voices),
                 Command::Load(track, mut wsola) => {
                     self.set_tones(None);
+                    self.set_beside(None);
                     let (next, tail) = (self.next.take(), self.tail.take());
                     self.release(next);
                     self.release(tail);
@@ -439,6 +468,65 @@ impl Renderer {
         self.tone = 0;
     }
 
+    fn set_beside(&mut self, voices: Option<Beside>) {
+        if let Some(old) = std::mem::replace(&mut self.beside, voices) {
+            let old = (Some(old.track), None, None);
+            if let Err(rtrb::PushError::Full(old)) = self.garbage.push(old) {
+                std::mem::forget(old);
+            }
+        }
+        self.beside_gain = 0.0;
+        self.beside_leaves = false;
+    }
+
+    /// Where the voices should be with the song at `pos`, and how much faster
+    /// or slower than normal they go to get there. Far off, they jump.
+    fn steer_beside(&mut self, pos: f64) -> f64 {
+        if self.beside_leaves && self.beside_gain == 0.0 {
+            self.set_beside(None);
+        }
+        let (Some(b), Some(t)) = (&self.beside, &self.track) else {
+            return 1.0;
+        };
+        let rate = VocalMode::Karaoke.of(&b.track).sample_rate as f64;
+        let want = (pos / t.original.sample_rate as f64 - b.start) / b.speed;
+        let off = want - self.beside_at / rate;
+        if off.abs() > 0.03 {
+            self.beside_at = want * rate;
+            self.beside_gain = 0.0;
+            return 1.0;
+        }
+        // Stretching moves the song about by some milliseconds. Following each
+        // step would click; this much is not heard.
+        1.0 + (off * 0.5).clamp(-0.002, 0.002)
+    }
+
+    /// The next sample of the voices beside the song, and what the song is
+    /// turned down to.
+    fn sing_beside(&mut self, hurry: f64) -> (f32, f32) {
+        let Some(b) = &self.beside else {
+            return (0.0, 1.0);
+        };
+        let x = VocalMode::Karaoke.of(&b.track);
+        let at = self.beside_at;
+        self.beside_at += x.sample_rate as f64 / self.device_rate as f64 * hurry;
+        let step = match self.beside_leaves {
+            true => -self.gain_step,
+            false => self.gain_step,
+        };
+        self.beside_gain = (self.beside_gain + step).clamp(0.0, 1.0);
+        let mut v = 0.0;
+        if at >= 0.0 {
+            let (i, f) = (at as usize, at.fract() as f32);
+            let c = &x.channels[0];
+            if let (Some(p), Some(q)) = (c.get(i), c.get(i + 1)) {
+                v = p + (q - p) * f;
+            }
+        }
+        let under = 1.0 - (1.0 - SONG_UNDER_VOICES) * self.beside_gain;
+        (v * self.beside_gain * self.gain * self.volume, under)
+    }
+
     /// The next sample of the hummed part, at `pos` in the song.
     fn hum(&mut self, pos: f64) -> f32 {
         let Some(tones) = &self.tones else {
@@ -491,6 +579,7 @@ impl Renderer {
         }
         self.from = 0.0;
         self.set_tones(None);
+        self.set_beside(None);
         self.apply_rate();
         self.status.followed.fetch_add(1, Ordering::Release);
     }
@@ -643,12 +732,14 @@ impl Renderer {
         if let Some(t) = &self.tones {
             self.tone = t.partition_point(|t| t.1 <= pos);
         }
+        let hurry = self.steer_beside(pos);
         for frame in out.chunks_mut(channels) {
-            let n = self.strike() + self.hum(pos);
+            let (v, under) = self.sing_beside(hurry);
+            let n = self.strike() + self.hum(pos) + v;
             pos += along;
             let s = [
-                self.a[0] + (self.b[0] - self.a[0]) * self.phase as f32 + n,
-                self.a[1] + (self.b[1] - self.a[1]) * self.phase as f32 + n,
+                (self.a[0] + (self.b[0] - self.a[0]) * self.phase as f32) * under + n,
+                (self.a[1] + (self.b[1] - self.a[1]) * self.phase as f32) * under + n,
             ];
             let s = self.eq.run(s);
             self.phase += self.step;
@@ -1043,6 +1134,47 @@ mod tests {
             assert!((at(-0.08) - 1.91 * speed).abs() < 0.005, "{}", at(-0.08));
             // It never runs past the sound that exists.
             assert!((at(5.0) - 2.0 * speed).abs() < 0.005, "{}", at(5.0));
+        }
+    }
+
+    #[test]
+    fn voices_go_along_with_the_song() {
+        for speed in [0.5, 1.0, 1.25] {
+            let (mut r, mut tx, _) = rig();
+            // From 2 s into the song; louder with every second.
+            let x = (0..80_000).map(|i| i as f32 / 160_000.0).collect();
+            let voices = Track::new(AudioBuffer::mono(8000, x), Quiet::Same);
+            let _ = tx.push(Command::SetSpeed(speed));
+            let _ = tx.push(Command::With(Some(Beside {
+                track: Arc::new(voices),
+                start: 2.0,
+                speed,
+            })));
+            let _ = tx.push(Command::Play);
+            let mut out = vec![0.0f32; 960];
+            let mut check = |r: &mut Renderer, blocks: usize| {
+                for i in 0..blocks {
+                    r.render(&mut out, 2, 0.0);
+                    let at = r.wsola.as_ref().map_or(0.0, |w| w.next_sample()) / 48_000.0;
+                    let want = ((at - 2.0) / speed / 20.0).max(0.0) as f32;
+                    let got = out[958] - 0.1 * SONG_UNDER_VOICES;
+                    // 0.0015 are 30 ms.
+                    if i > 5 {
+                        assert!((got - want).abs() < 0.0016, "{got} {want} at {at}");
+                    }
+                }
+            };
+            check(&mut r, 600);
+            let _ = tx.push(Command::Seek(48_000 * 4));
+            check(&mut r, 100);
+            let _ = tx.push(Command::With(None));
+            r.render(&mut out, 2, 0.0);
+            assert!(
+                (out[958] - 0.1).abs() < 0.001,
+                "the song is as loud as before"
+            );
+            r.render(&mut out, 2, 0.0);
+            assert!(r.beside.is_none());
         }
     }
 

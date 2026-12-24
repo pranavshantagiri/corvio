@@ -4,6 +4,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Hear the voices you have while recording a further one
+
+**What:** while a voice is recorded, the others sound along with the song: all of them for a further voice, all but the one shown when that one or a line of it is sung again. Muted ones stay silent, and each keeps its volume. The song is turned down to the level it has in the mix.
+
+**Why:** a second voice is sung to the first one, not to the song alone.
+
+**How:** the voices are mixed beside the window and played by the engine on its own track, tied to the song's position. Stretching moves the song about by some milliseconds; the voices follow by going up to 0.2% faster or slower, which is not heard, and jump only when more than 30 ms off. They fade in and out in 8 ms. Nothing is locked, allocated or freed on the audio thread.
+
+**Checked:** a test compares voices and song at speeds 0.5, 1 and 1.25 and after a jump: within 32 ms. Core tests (115), app tests (34).
+
+**Not tested:** by ear. Without headphones the microphone records the other voices too.
+
 ### Put removed voices back; more room for the notes in a small window
 
 **What:**
