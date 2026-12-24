@@ -4,6 +4,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Tests: two clocks that ran apart
+
+**What:** the windowless test tool now waits on the real clock and on egui's. `tools/tour.py` says so when a theme's run fails.
+
+**Why:** the sorting test failed in 7 of 12 runs of the whole suite, but never alone. egui's clock moves 1/60 s per frame; on a busy computer fewer frames fit in the wait, so two single clicks counted as a double-click and opened the song. The app itself was right.
+
+**Checked:** the whole suite eight times in a row without a failure.
+
+**Not explained:** one run of the picture tool made no Black pictures and said nothing. It has not happened again; next time it will show an error.
+
 ### Dub: your own words to the song
 
 **What:** the Words screen has a switch, Lyrics or Dub. Dub has a line to write in below each line of the song, with your syllables next to the song's: green when they match. Enter plays the line and goes to the next. "Sing it" opens Karaoke with your words and the singer turned off, if the song allows it; Dub in the Melody bar switches between the two texts. "Save subtitles" writes an SRT file next to the recordings.

@@ -84,14 +84,20 @@ impl Look<'_> {
         self.frames.push(t.elapsed());
     }
 
+    /// Wait on the real clock and on egui's, which moves 1/60 s per frame. On a
+    /// busy computer egui's is behind, and two clicks become a double-click.
     pub fn wait(&mut self, secs: f64) {
         let until = Instant::now() + Duration::from_secs_f64(secs);
+        let mut left = (secs * 60.0).ceil() as i64;
         loop {
             self.step(Vec::new());
-            if Instant::now() >= until {
+            left -= 1;
+            if left <= 0 && Instant::now() >= until {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(12));
+            if Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(12));
+            }
         }
     }
 

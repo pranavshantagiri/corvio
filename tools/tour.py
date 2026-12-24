@@ -55,3 +55,5 @@ for t, p in runs:
     for line in p.communicate()[0].splitlines():
         if any(w in line for w in ("MISSING", "panicked", "no such", "no picture")):
             print(t, line)
+    if p.returncode:
+        print(t, "failed, code", p.returncode)
