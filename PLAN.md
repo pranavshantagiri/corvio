@@ -124,7 +124,8 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Your voice as a line over the part's notes; score each note and each move from one note to the next (how clean the slide is, and whether it lands)
 - [x] Dub: your own words with the song's times, sung in Karaoke; subtitles
 - [x] Several voices of yours over one backing: name, mute, volume, delay, delete, one WAV
-- [ ] Keep the voices of a song when another is opened or Corvio is closed
+- [x] Keep the voices of a song when another is opened or Corvio is closed
+- [ ] Offer a recording that was cut off by a crash
 - [ ] Hear the earlier voices while recording a further one
 - [ ] Dub: video clips; correct a syllable count by hand
 

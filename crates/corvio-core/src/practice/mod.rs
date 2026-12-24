@@ -1,5 +1,6 @@
 pub mod coach;
 pub mod harmony;
+pub mod keep;
 pub mod plan;
 pub mod range;
 pub mod score;

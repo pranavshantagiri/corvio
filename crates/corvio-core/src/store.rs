@@ -14,6 +14,8 @@ use crate::learn::srs::{quality_from_score, review, SrsState};
 use crate::library::TrackRow;
 use crate::lyrics::{align, lrc, remap};
 use crate::practice::coach::Focus;
+use crate::practice::harmony::Part;
+use crate::practice::keep::Kept;
 
 pub type SongId = i64;
 
@@ -136,6 +138,23 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
     path TEXT NOT NULL,
     PRIMARY KEY (list, place)
 );
+CREATE TABLE IF NOT EXISTS voices (
+    file    TEXT PRIMARY KEY,
+    song_id INTEGER REFERENCES songs(id) ON DELETE SET NULL,
+    place   INTEGER NOT NULL,
+    start   REAL NOT NULL,
+    stop    REAL NOT NULL,
+    speed   REAL NOT NULL,
+    pitch   INTEGER NOT NULL,
+    shift   REAL NOT NULL,
+    delay   REAL NOT NULL,
+    part    INTEGER NOT NULL,
+    name    TEXT NOT NULL,
+    volume  REAL NOT NULL,
+    mute    INTEGER NOT NULL,
+    gone_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS voices_song ON voices(song_id, place);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 "#;
 
@@ -381,6 +400,87 @@ impl Store {
 
     pub fn set_dub(&self, id: SongId, lines: &[String]) -> Result<()> {
         self.set_setting(&format!("dub_{id}"), &lines.join("\n"))
+    }
+
+    // ---- recordings -------------------------------------------------------
+
+    /// The voices kept for a song, in their order.
+    pub fn voices(&self, id: SongId) -> Result<Vec<Kept>> {
+        let mut ask = self.conn.prepare(
+            "SELECT file, start, stop, speed, pitch, shift, delay, part, name, volume, mute
+             FROM voices WHERE song_id = ?1 AND gone_at IS NULL ORDER BY place, file",
+        )?;
+        let rows = ask.query_map([id], |r| {
+            Ok(Kept {
+                file: r.get(0)?,
+                start: r.get(1)?,
+                end: r.get(2)?,
+                speed: r.get(3)?,
+                key: r.get(4)?,
+                shift: r.get(5)?,
+                delay: r.get(6)?,
+                part: match r.get(7)? {
+                    1 => Part::Above,
+                    2 => Part::Below,
+                    _ => Part::Lead,
+                },
+                name: r.get(8)?,
+                volume: r.get(9)?,
+                mute: r.get(10)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Note these voices, in this order, and that `gone` were taken away.
+    /// Others that are kept for the song stay as they are.
+    pub fn set_voices(&self, id: SongId, voices: &[Kept], gone: &[String]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for f in gone {
+            self.conn.execute(
+                "UPDATE voices SET gone_at = strftime('%s','now') WHERE file = ?1",
+                [f],
+            )?;
+        }
+        for (place, v) in voices.iter().enumerate() {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO voices (file, song_id, place, start, stop, speed, pitch,
+                 shift, delay, part, name, volume, mute, gone_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL)",
+                params![
+                    v.file,
+                    id,
+                    place as i64,
+                    v.start,
+                    v.end,
+                    v.speed,
+                    v.key,
+                    v.shift,
+                    v.delay,
+                    v.part as i64,
+                    v.name,
+                    v.volume,
+                    v.mute
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Files of voices that were taken away more than `days` ago.
+    pub fn old_voices(&self, days: i64) -> Result<Vec<String>> {
+        let mut ask = self
+            .conn
+            .prepare("SELECT file FROM voices WHERE gone_at <= strftime('%s','now') - ?1")?;
+        let rows = ask.query_map([days * 86_400], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn forget_voice(&self, file: &str) -> Result<()> {
+        let sql = "DELETE FROM voices WHERE file = ?1 AND gone_at IS NOT NULL";
+        self.conn.execute(sql, [file])?;
+        Ok(())
     }
 
     // ---- music folders ----------------------------------------------------
@@ -741,6 +841,44 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voices_are_kept_until_taken_away() {
+        let st = Store::open_in_memory().unwrap();
+        let id = st
+            .identify_song(&[1; 200], "T", "A", "t.wav", 60.0)
+            .unwrap();
+        let voice = |n: &str| Kept {
+            file: format!("{n}.wav"),
+            start: 1.0,
+            end: 9.0,
+            speed: 0.75,
+            key: -2,
+            shift: 0.12,
+            delay: 0.03,
+            part: Part::Below,
+            name: n.into(),
+            volume: 0.5,
+            mute: true,
+        };
+        let (a, b, c) = (voice("a"), voice("b"), voice("c"));
+        st.set_voices(id, &[a.clone(), b.clone()], &[]).unwrap();
+        assert_eq!(st.voices(id).unwrap(), [a.clone(), b.clone()]);
+        // One not mentioned is not lost.
+        st.set_voices(id, &[b.clone(), c.clone()], &[]).unwrap();
+        assert_eq!(st.voices(id).unwrap().len(), 3);
+        st.set_voices(id, &[c.clone(), b.clone()], &["a.wav".into()])
+            .unwrap();
+        assert_eq!(st.voices(id).unwrap(), [c, b]);
+        assert!(st.old_voices(7).unwrap().is_empty());
+        assert_eq!(st.old_voices(0).unwrap(), ["a.wav"]);
+        st.forget_voice("b.wav").unwrap();
+        st.forget_voice("a.wav").unwrap();
+        assert!(st.old_voices(0).unwrap().is_empty());
+        // Another song may get the same number; it must not get the voices.
+        st.delete_song(id).unwrap();
+        assert!(st.voices(id).unwrap().is_empty());
+    }
 
     fn fp(seed: u32) -> Vec<u32> {
         let mut s = seed;

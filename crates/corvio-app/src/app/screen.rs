@@ -619,7 +619,7 @@ impl App {
         }
         let text = match (self.voices.get(), &self.checking) {
             (_, Some(_)) => "Microphone on",
-            (Some(f), _) if f.rx.is_some() => "Scoring",
+            (Some(f), _) if f.rx.is_some() || f.due => "Scoring",
             (Some(f), _) if f.lines.is_empty() => "No full line to score",
             _ if self.map.busy() => "Finding the melody",
             _ if self.map.notes.is_empty() => "No melody found",
@@ -956,7 +956,7 @@ impl App {
             if let Some(f) = self.voices.get_mut() {
                 f.delay += nudge;
                 f.take.shift += nudge;
-                if let Some(b) = &mut f.before {
+                if let Some((b, _)) = &mut f.before {
                     b.shift += nudge;
                 }
             }

@@ -4,6 +4,7 @@
 
 use super::*;
 use corvio_core::practice::harmony::{self, Part};
+use corvio_core::practice::keep;
 use corvio_core::practice::take::{self, LineScore, LivePitch, Move, Note, Point, Take};
 
 #[derive(PartialEq, Clone, Copy)]
@@ -74,13 +75,17 @@ pub(super) struct Finished {
     /// The part that was sung.
     pub(super) part: Part,
     pub(super) rx: Option<Receiver<Analysis>>,
+    /// The file it is kept in: another one whenever the sound changes.
+    pub(super) file: String,
+    /// To be scored: it was read from the disk.
+    pub(super) due: bool,
     pub(super) name: String,
     pub(super) volume: f32,
     pub(super) mute: bool,
     /// What was added by hand to the delay of the voice, in seconds.
     pub(super) delay: f64,
     /// The take before its last retake.
-    pub(super) before: Option<Take>,
+    pub(super) before: Option<(Take, String)>,
 }
 
 type Analysis = (Vec<Point>, Vec<LineScore>, Vec<Move>);
@@ -261,6 +266,7 @@ impl App {
 
     /// Record from here on: a further voice, or in place of the one shown.
     pub(super) fn sing_from(&mut self, from: f64, add: bool) {
+        self.wait_for_voices();
         let Some(duration) = self.song.as_ref().map(|s| s.duration) else {
             return;
         };
@@ -284,6 +290,7 @@ impl App {
     /// Record from line `i`, which begins at `from`, to wherever it is stopped.
     /// What there is before the line stays.
     pub(super) fn sing_on_from(&mut self, i: usize, from: f64) {
+        self.wait_for_voices();
         let run_up = self.set.run_up;
         let (Some((speed, _)), Some(song)) = (self.voices.pace(), &self.song) else {
             return self.start_singing(from - run_up * self.speed);
@@ -346,8 +353,8 @@ impl App {
     pub(super) fn undo_retake(&mut self) {
         self.leave_take();
         if let Some(f) = self.voices.get_mut() {
-            if let Some(old) = f.before.take() {
-                f.take = old;
+            if let Some((old, file)) = f.before.take() {
+                (f.take, f.file) = (old, file);
                 self.analyse_take();
                 self.status = "Retake undone".into();
             }
@@ -434,6 +441,8 @@ impl App {
             }
         }
         self.take_in_mix();
+        self.tick_keep();
+        self.score_due();
     }
 
     /// Score each line from the live pitch as soon as it is over. The final
@@ -507,7 +516,8 @@ impl App {
                 };
                 let old = f.take.clone();
                 f.take.join(&new, from, to);
-                f.before = Some(old);
+                let file = std::mem::replace(&mut f.file, keep::new_file());
+                f.before = Some((old, file));
                 self.status = match open {
                     true => format!("Replaced from line {}", line + 1),
                     false => format!("Line {} replaced", line + 1),
@@ -535,6 +545,8 @@ impl App {
             moves: Vec::new(),
             part: self.part,
             rx: None,
+            file: keep::new_file(),
+            due: false,
             name: String::new(),
             volume: 1.0,
             mute: false,
@@ -547,9 +559,27 @@ impl App {
     }
 
     pub(super) fn analyse_take(&mut self) {
-        let Some(f) = self.voices.get_mut() else {
+        self.score_voice(self.voices.now);
+        self.mix_voices();
+    }
+
+    /// Score voices read from the disk, one at a time, the shown one first.
+    fn score_due(&mut self) {
+        let v = &self.voices;
+        if self.map.busy() || v.all.iter().any(|f| f.rx.is_some()) {
+            return;
+        }
+        let due = |i: &usize| v.all.get(*i).is_some_and(|f| f.due);
+        if let Some(i) = std::iter::once(v.now).chain(0..v.all.len()).find(due) {
+            self.score_voice(i);
+        }
+    }
+
+    fn score_voice(&mut self, i: usize) {
+        let Some(f) = self.voices.all.get_mut(i) else {
             return;
         };
+        f.due = false;
         let (tx, rx) = channel();
         let (t, part) = (f.take.clone(), f.part);
         let (notes, lead) = (self.map.part(part).to_vec(), self.map.notes.clone());
@@ -566,7 +596,6 @@ impl App {
             let _ = tx.send((pitch, lines, moves));
         });
         f.rx = Some(rx);
-        self.mix_voices();
     }
 
     pub(super) fn hear_take(&mut self, from: f64) {

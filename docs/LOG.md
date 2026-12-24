@@ -4,6 +4,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Karaoke: recordings are kept
+
+**What:** the voices of a song are there again when it is opened in Karaoke, with their names, volumes and delays. They are saved as soon as you stop singing, and when another song begins or Corvio is closed, also in the middle of a recording. They are in the folder `Voices` beside the library.
+
+**Why:** recordings were lost with the next song, which the queue could begin by itself.
+
+**How:** a thread of its own writes each recording to a new file, under another name until it is complete and on the disk, and only then notes it in the library. A file is never written over: singing a line again makes a new one. What was taken away stays on the disk for 7 days. If writing fails, the recording stays in memory, Corvio says so and tries again every 5 seconds. A file that cannot be read keeps its place in the library. The sound is stored as 32-bit float, about 11 MB a minute. Voices are read only when Karaoke is opened, so listening costs nothing.
+
+**Checked:** saving, deleting, renaming, closing and opening again on the screen; files that are cut short or not Corvio's; voices of a deleted song do not go to the next one.
+
+**Not tested:** a full disk, a crash while writing, and long recordings. What is being sung is lost if Corvio crashes. There is no screen yet to bring back a voice deleted before the last start.
+
 ### Karaoke: sing on from a line, and undo further back
 
 **What:**

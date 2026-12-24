@@ -40,6 +40,7 @@ use crate::widgets::{self, fmt_time};
 
 mod by_hand;
 mod dub;
+mod keep;
 mod library;
 mod options;
 pub mod panes;
@@ -236,6 +237,8 @@ pub struct App {
     singing: Option<Singing>,
     voices: voices::Voices,
     voices_open: bool,
+    /// Writes and reads recordings; begun when first needed.
+    keeper: Option<keep::Keeper>,
     /// The engine is playing the recording, not the song.
     hearing_take: bool,
     only_me: bool,
@@ -535,6 +538,7 @@ impl App {
             singing: None,
             voices: Default::default(),
             voices_open: false,
+            keeper: None,
             hearing_take: false,
             only_me: false,
             checking: None,
@@ -803,6 +807,7 @@ impl App {
             large = Some(load("large cover", c.large));
         }
         self.save_dub();
+        self.keep_voices();
         self.song = Some(Song {
             track: r.track.clone(),
             id,
@@ -1731,6 +1736,7 @@ impl App {
         self.tick_dub();
         if ctx.input(|i| i.viewport().close_requested()) {
             self.save_dub();
+            self.keep_before_closing();
         }
         self.tick_delay_taps();
         if self.scrub.is_some() && !ctx.input(|i| i.pointer.any_down()) {

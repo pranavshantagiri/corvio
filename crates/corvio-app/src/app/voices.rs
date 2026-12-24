@@ -51,6 +51,7 @@ pub(super) struct Voices {
     gone: Vec<Gone>,
     /// The recording that an undo took back out.
     redo: Option<(usize, Finished)>,
+    pub keep: super::keep::Keep,
     /// How many rows were drawn, to scroll to a new one.
     listed: usize,
 }
@@ -363,6 +364,8 @@ mod tests {
             mute: false,
             delay: 0.0,
             before: None,
+            file: corvio_core::practice::keep::new_file(),
+            due: false,
         }
     }
 
