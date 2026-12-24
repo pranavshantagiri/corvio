@@ -5,6 +5,7 @@
 use super::sing::{recordings_dir, Finished};
 use super::*;
 use corvio_core::audio::buffer::AudioBuffer;
+use corvio_core::practice::keep::Kept;
 use corvio_core::practice::take::{self, Take};
 
 /// More than this is a crowd to manage, and a lot of memory.
@@ -52,8 +53,10 @@ pub(super) struct Voices {
     /// The recording that an undo took back out.
     redo: Option<(usize, Finished)>,
     pub keep: super::keep::Keep,
-    /// How many rows were drawn, to scroll to a new one.
-    listed: usize,
+    /// How many rows were drawn, and in what room, to scroll to the one shown.
+    listed: (usize, f32),
+    /// Taken away in the last days, and how many seconds ago.
+    pub removed: Vec<(Kept, i64)>,
 }
 
 impl Voices {
@@ -98,6 +101,10 @@ impl Voices {
                 self.now = self.all.len() - 1;
                 // Only places at or behind the new one would have moved.
                 self.redo = None;
+                // One at another speed or key no longer goes with the rest.
+                let pace = self.pace();
+                self.gone
+                    .retain(|g| Some((g.voice.take.speed, g.voice.take.key)) == pace);
             }
         }
     }
@@ -151,6 +158,31 @@ impl Voices {
             None => self.all.insert(at, g.voice),
         }
         self.now = at;
+    }
+
+    /// A voice read back from the disk. One at another speed or key takes the
+    /// place of all the others. False if there is no room, or it is there.
+    pub fn restore(&mut self, voice: Finished) -> bool {
+        if self.all.iter().any(|f| f.file == voice.file) {
+            return false;
+        }
+        if !self.goes_with(voice.take.speed, voice.take.key) {
+            self.all.clear();
+            self.gone.clear();
+        } else if self.all.len() >= MOST {
+            return false;
+        }
+        self.redo = None;
+        self.mix = None;
+        self.gone.retain(|g| g.voice.file != voice.file);
+        self.removed.retain(|(k, _)| k.file != voice.file);
+        self.all.push(voice);
+        self.now = self.all.len() - 1;
+        true
+    }
+
+    fn goes_with(&self, speed: f64, key: i32) -> bool {
+        self.pace().is_none_or(|p| p == (speed, key))
     }
 
     pub fn can_redo(&self) -> bool {
@@ -278,8 +310,9 @@ impl App {
         let pass = self.set.pass_score;
         let (mut pick, mut delete, mut changed) = (None, None, false);
         let now = self.voices.now;
-        let moved = self.voices.listed != self.voices.all.len();
-        self.voices.listed = self.voices.all.len();
+        let listed = (self.voices.all.len(), ui.ctx().screen_rect().height());
+        let moved = self.voices.listed != listed;
+        self.voices.listed = listed;
         egui::ScrollArea::vertical()
             .id_salt("voices")
             .max_height(tall * shown)
@@ -334,6 +367,61 @@ impl App {
         if changed {
             self.mix_voices();
         }
+    }
+
+    /// Voices that were taken away, and a key to put each back.
+    pub(super) fn removed_rows(&mut self, ui: &mut egui::Ui) {
+        let t = th();
+        let tall = if t.simple { 34.0 } else { 28.0 };
+        let full = self.voices.all.len() >= MOST;
+        let mut fetch = None;
+        egui::ScrollArea::vertical()
+            .id_salt("removed")
+            .max_height(tall * 2.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (k, ago) in &self.voices.removed {
+                    let size = Vec2::new(ui.available_width(), tall);
+                    let row = egui::Layout::left_to_right(Align::Center);
+                    ui.allocate_ui_with_layout(size, row, |ui| {
+                        ui.set_min_height(tall);
+                        let fits = self.voices.goes_with(k.speed, k.key);
+                        let r = ui.add_enabled(!(full && fits), Key::new("Restore"));
+                        let r = match fits {
+                            true => r,
+                            false => r.on_hover_text(
+                                "Other speed or key: takes the place of the voices above",
+                            ),
+                        };
+                        if r.clicked() {
+                            fetch = Some(k.clone());
+                        }
+                        ui.label(&k.name);
+                        let time = |s: f64| format!("{}:{:02}", s as i64 / 60, s as i64 % 60);
+                        let from_to = format!("{} to {}", time(k.start), time(k.end));
+                        ui.label(RichText::new(from_to).weak());
+                        if !fits {
+                            let pace = format!("{:.0}%  key {:+}", k.speed * 100.0, k.key);
+                            ui.label(RichText::new(pace).weak());
+                        }
+                        ui.label(RichText::new(since(*ago)).weak());
+                    });
+                }
+            });
+        if let Some(k) = fetch {
+            self.fetch_voice(k);
+        }
+    }
+}
+
+fn since(secs: i64) -> String {
+    match secs {
+        ..60 => "just now".into(),
+        60..3600 => format!("{} min ago", secs / 60),
+        3600..86_400 => format!("{} h ago", secs / 3600),
+        86_400..172_800 => "1 day ago".into(),
+        _ => format!("{} days ago", secs / 86_400),
     }
 }
 

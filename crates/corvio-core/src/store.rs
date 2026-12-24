@@ -167,6 +167,26 @@ fn srs_from(ease: f64, interval_days: f64, reps: i64, due_at: i64) -> SrsState {
     }
 }
 
+fn kept(r: &rusqlite::Row) -> rusqlite::Result<Kept> {
+    Ok(Kept {
+        file: r.get(0)?,
+        start: r.get(1)?,
+        end: r.get(2)?,
+        speed: r.get(3)?,
+        key: r.get(4)?,
+        shift: r.get(5)?,
+        delay: r.get(6)?,
+        part: match r.get(7)? {
+            1 => Part::Above,
+            2 => Part::Below,
+            _ => Part::Lead,
+        },
+        name: r.get(8)?,
+        volume: r.get(9)?,
+        mute: r.get(10)?,
+    })
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
@@ -428,25 +448,20 @@ impl Store {
             "SELECT file, start, stop, speed, pitch, shift, delay, part, name, volume, mute
              FROM voices WHERE song_id = ?1 AND gone_at IS NULL ORDER BY place, file",
         )?;
-        let rows = ask.query_map([id], |r| {
-            Ok(Kept {
-                file: r.get(0)?,
-                start: r.get(1)?,
-                end: r.get(2)?,
-                speed: r.get(3)?,
-                key: r.get(4)?,
-                shift: r.get(5)?,
-                delay: r.get(6)?,
-                part: match r.get(7)? {
-                    1 => Part::Above,
-                    2 => Part::Below,
-                    _ => Part::Lead,
-                },
-                name: r.get(8)?,
-                volume: r.get(9)?,
-                mute: r.get(10)?,
-            })
-        })?;
+        let rows = ask.query_map([id], kept)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Voices of a song that were taken away, the last first, and how many
+    /// seconds ago.
+    pub fn removed_voices(&self, id: SongId) -> Result<Vec<(Kept, i64)>> {
+        let mut ask = self.conn.prepare(
+            "SELECT file, start, stop, speed, pitch, shift, delay, part, name, volume, mute,
+             strftime('%s','now') - gone_at
+             FROM voices WHERE song_id = ?1 AND gone_at IS NOT NULL
+             ORDER BY gone_at DESC, rowid DESC",
+        )?;
+        let rows = ask.query_map([id], |r| Ok((kept(r)?, r.get(11)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -911,6 +926,8 @@ mod tests {
             .unwrap();
         assert!(st.old_voices(7).unwrap().is_empty());
         assert_eq!(st.old_voices(0).unwrap(), ["a.wav"]);
+        let removed = st.removed_voices(id).unwrap();
+        assert!(removed.len() == 1 && removed[0].0 == a && removed[0].1 < 60);
         st.forget_voice("b.wav").unwrap();
         st.forget_voice("a.wav").unwrap();
         assert!(st.old_voices(0).unwrap().is_empty());

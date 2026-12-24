@@ -4,6 +4,22 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Put removed voices back; more room for the notes in a small window
+
+**What:**
+- The Take panel has a `Removed` key when voices of the song were taken away in the last 7 days: deleted, recorded over or changed by a retake. Each has a `Restore` key. One at another speed or key takes the place of the voices there, which then stand under Removed themselves.
+- A recording cut off by a crash that was at another speed or key than the kept voices is listed there too. Before, nothing told of it.
+- In a window less than 640 points high, the voice rows are behind the `Voices` key in both themes and take the place of the other keys. The Words panel goes when the notes would get less than 100 points; the words are on the notes as well. "Voice delay" stays in one piece.
+- `Undo record` no longer brings back a voice at another speed or key among others that do not fit it.
+
+**Why:** a replaced voice could not be reached once its song was closed, though its file was still kept. In a small window the rows left the notes 70 points.
+
+**Checked:** core tests (114) and app tests (34): a voice deleted in one run comes back in the next through the keys; a cut-off one at another speed is listed. Pictures in Black and Dusk, normal and small.
+
+**Failed on the way:** in Dusk the opened rows first pushed the notes out of a small window, and the song's key was drawn over the panel's title.
+
+**Not tested:** restoring one at another speed on the screen; the list with many entries.
+
 ### Recordings survive a crash and a minimised window
 
 **What:** the microphone is now taken in by a thread of its own (`audio/tape.rs`), which also writes the recording to a `.cut` file in the Voices folder about four times a second. When the finished voice is saved, that file is deleted. One that is still there when the song is opened was cut off by a crash: it comes back as a voice named "Cut off".

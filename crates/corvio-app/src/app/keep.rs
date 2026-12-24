@@ -28,6 +28,8 @@ struct Save {
 enum Job {
     Save(SongId, Save),
     Load(SongId),
+    /// Read a voice that was taken away.
+    Fetch(SongId, Kept),
     /// Answer once everything before this is done, or why it is not.
     Flush(Sender<Result<(), String>>),
 }
@@ -35,6 +37,9 @@ enum Job {
 enum Reply {
     Loaded(SongId, Vec<(Kept, Sound)>),
     Trouble(String),
+    /// What was taken away from this song, and how many seconds ago.
+    Removed(SongId, Vec<(Kept, i64)>),
+    Fetched(SongId, Kept, Sound),
     /// Something could not be saved, or now it is.
     Unkept(Option<String>),
 }
@@ -118,10 +123,16 @@ impl Keeper {
                         }
                         w.left.insert(song, save);
                         tell(Reply::Unkept(w.save_all().err()));
+                        tell(w.removed(song));
                     }
+                    Ok(Job::Fetch(song, k)) => tell(match keep::read(&w.dir.join(&k.file)) {
+                        Ok((x, sr)) => Reply::Fetched(song, k, (Arc::new(x), sr)),
+                        Err(e) => Reply::Trouble(format!("Could not read {}: {e:#}", k.name)),
+                    }),
                     Ok(Job::Load(song)) => {
                         let (voices, trouble) = w.load(song);
                         tell(Reply::Loaded(song, voices));
+                        tell(w.removed(song));
                         trouble.into_iter().for_each(|t| tell(Reply::Trouble(t)));
                     }
                     Ok(Job::Flush(done)) => {
@@ -181,6 +192,10 @@ impl Worker {
         Ok(())
     }
 
+    fn removed(&self, song: SongId) -> Reply {
+        Reply::Removed(song, self.store.removed_voices(song).unwrap_or_default())
+    }
+
     fn load(&mut self, song: SongId) -> (Vec<(Kept, Sound)>, Option<String>) {
         if self.save(song).is_err() {
             // Still only in memory.
@@ -195,7 +210,10 @@ impl Worker {
             }
         };
         let (mut voices, mut trouble) = (Vec::new(), None);
-        let found = self.find_cut(song, &rows);
+        let (found, aside) = self.find_cut(song, &rows);
+        if aside {
+            trouble = Some("A recording that was cut off is under Removed".into());
+        }
         if !found.is_empty() {
             trouble = Some("A recording that was cut off is back".into());
         }
@@ -214,8 +232,9 @@ impl Worker {
 
 impl Worker {
     /// Recordings of this song that a crash cut off, saved like the others.
-    fn find_cut(&self, song: SongId, rows: &[Kept]) -> Vec<Kept> {
-        let mut found: Vec<Kept> = Vec::new();
+    /// True if one was put among those taken away.
+    fn find_cut(&self, song: SongId, rows: &[Kept]) -> (Vec<Kept>, bool) {
+        let (mut found, mut aside) = (Vec::<Kept>::new(), false);
         let files = std::fs::read_dir(&self.dir).into_iter().flatten().flatten();
         for path in files.map(|f| f.path()) {
             if path.extension().is_none_or(|e| e != "cut") {
@@ -233,12 +252,9 @@ impl Worker {
                 keep::remove(&path);
                 continue;
             }
-            // All voices of a song have one speed and key. Otherwise it waits
-            // until the others are gone.
+            // All voices of a song have one speed and key.
             let first = rows.first().or(found.first());
-            if first.is_some_and(|k| (k.speed, k.key) != (c.speed, c.key)) {
-                continue;
-            }
+            let odd = first.is_some_and(|k| (k.speed, k.key) != (c.speed, c.key));
             let k = Kept {
                 file: keep::new_file(),
                 start: c.start,
@@ -252,15 +268,23 @@ impl Worker {
                 volume: 1.0,
                 mute: false,
             };
-            let all: Vec<Kept> = rows.iter().chain(&found).chain([&k]).cloned().collect();
+            let mut all: Vec<Kept> = rows.iter().chain(&found).cloned().collect();
+            all.push(k.clone());
             let saved = keep::write(&self.dir.join(&k.file), &voice, c.sr)
-                .and_then(|()| self.store.set_voices(song, &all, &[], &[]));
+                .and_then(|()| self.store.set_voices(song, &all, &[], &[]))
+                .and_then(|()| match odd {
+                    true => self.store.set_voices(song, rows, &[k.file.clone()], &[]),
+                    false => Ok(()),
+                });
             if saved.is_ok() {
                 keep::remove(&path);
-                found.push(k);
+                match odd {
+                    true => aside = true,
+                    false => found.push(k),
+                }
             }
         }
-        found
+        (found, aside)
     }
 }
 
@@ -424,6 +448,19 @@ impl App {
         match r {
             Reply::Trouble(t) => self.status = t,
             Reply::Unkept(why) => self.unkept = why,
+            Reply::Removed(id, list) => {
+                if self.song.as_ref().and_then(|s| s.id) == Some(id) {
+                    self.voices.removed = list;
+                }
+            }
+            Reply::Fetched(id, k, sound) => {
+                let open = self.song.as_ref().and_then(|s| s.id) == Some(id);
+                // A recording that has begun goes by the voices there were.
+                if open && self.singing.is_none() && self.voices.restore(finished((k, sound))) {
+                    self.leave_take();
+                    self.mix_voices();
+                }
+            }
             Reply::Loaded(id, voices) => {
                 let open = self.song.as_ref().and_then(|s| s.id) == Some(id);
                 if !open || self.voices.keep.state != State::Reading {
@@ -441,6 +478,16 @@ impl App {
     }
 
     /// Hand all voices over to be saved.
+    /// Put a voice back that was taken away.
+    pub(super) fn fetch_voice(&mut self, k: Kept) {
+        // Else it could be on its way out still.
+        self.keep_voices();
+        let id = self.song.as_ref().and_then(|s| s.id);
+        if let (Some(id), Some(keeper)) = (id, self.keeper()) {
+            let _ = keeper.tx.send(Job::Fetch(id, k));
+        }
+    }
+
     pub(super) fn keep_voices(&mut self) {
         let now: Vec<Kept> = self.voices.all.iter().map(kept).collect();
         let Some(id) = self.song.as_ref().and_then(|s| s.id) else {
@@ -638,7 +685,25 @@ mod tests {
             assert_eq!(app.voices.all[0].take.voice.len(), 40_000);
             assert!(app.voices.ready());
         }
-        // The one that was deleted is still on the disk.
+        // The one that was deleted is still on the disk, and can come back.
+        let until = |look: &mut Look, done: &dyn Fn(&App) -> bool| {
+            for _ in 0..200 {
+                if done(&look.app.state().app()) {
+                    return;
+                }
+                look.wait(0.05);
+            }
+            panic!("waited in vain");
+        };
+        until(&mut look, &|a| a.voices.removed.len() == 1);
+        look.run("click:Removed;wait:0.2;click:Restore");
+        until(&mut look, &|a| a.voices.all.len() == 3);
+        {
+            let state = look.app.state();
+            let v = &state.app().voices;
+            assert_eq!(v.all[v.now].name, "Two");
+            assert!(v.removed.is_empty());
+        }
         let files = std::fs::read_dir(data_dir().join("Voices"))
             .unwrap()
             .count();
@@ -734,6 +799,13 @@ mod tests {
         // Found once, then kept like any other.
         let (again, told) = w.load(id);
         assert!(told.is_none() && again.len() == 2);
+        let odd = keep::Cut { speed: 1.0, ..c };
+        let mut f = keep::CutFile::create(&dir, &odd).unwrap();
+        f.push(&[0.3; 40_000], 0.5).unwrap();
+        drop(f);
+        assert_eq!(w.load(id).0.len(), 2);
+        let removed = w.store.removed_voices(id).unwrap();
+        assert!(removed.len() == 1 && removed[0].0.speed == 1.0);
         let left = std::fs::read_dir(&dir).unwrap().flatten();
         let cut = |f: &std::fs::DirEntry| f.path().extension().is_some_and(|e| e == "cut");
         assert_eq!(left.filter(cut).count(), 1, "the other song's");

@@ -237,6 +237,7 @@ pub struct App {
     singing: Option<Singing>,
     voices: voices::Voices,
     voices_open: bool,
+    removed_open: bool,
     /// Writes and reads recordings; begun when first needed.
     keeper: Option<keep::Keeper>,
     /// Why recordings are not on the disk.
@@ -541,6 +542,7 @@ impl App {
             singing: None,
             voices: Default::default(),
             voices_open: false,
+            removed_open: false,
             keeper: None,
             unkept: None,
             closing: Default::default(),

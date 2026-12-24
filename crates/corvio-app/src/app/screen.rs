@@ -518,7 +518,8 @@ impl App {
         let has_dub = self.has_dub();
         let (along, locked) = (self.way == Way::Along, self.singing.is_some());
         let known = self.map.key.filter(|_| !self.map.notes.is_empty());
-        let song_key = known.map(|k| {
+        let roomy = ui.available_width() > 560.0;
+        let song_key = known.filter(|_| roomy).map(|k| {
             let tonic = k.tonic + self.heard_pace().1;
             harmony::Key { tonic, ..k }.name()
         });
@@ -528,6 +529,7 @@ impl App {
             (.., Some(p)) if p.session.stage() == Stage::YourTurn => p.live.midi,
             _ => None,
         };
+        let mut big_words = true;
         let height = if learn {
             // What the panels below leave free.
             let simple = th().simple;
@@ -549,7 +551,10 @@ impl App {
             // Whatever the words leave free.
             let lines = if self.take_shown() { 1.3 } else { 2.1 };
             let words = self.words_size(ui) * lines + if th().simple { 74.0 } else { 52.0 };
-            (ui.available_height() - words - 54.0).clamp(70.0, 620.0)
+            let free = ui.available_height() - 54.0;
+            // The notes come first; the words are on them too.
+            big_words = free - words >= 100.0;
+            (if big_words { free - words } else { free }).clamp(70.0, 620.0)
         };
         let title = match self.lane.unit {
             _ if self.recalling() => {
@@ -597,7 +602,7 @@ impl App {
         ui.add_space(6.0);
         if learn {
             self.coach_panel(ui);
-        } else {
+        } else if big_words {
             section(ui, "Words", |_| {}, |ui| self.big_words(ui));
         }
     }
@@ -856,7 +861,15 @@ impl App {
         });
         let (mut add, mut restore, mut forth) = (false, false, false);
         let mut open = self.voices_open;
-        let rows = several && (open || !th().simple);
+        // Where there is little room, the rows are behind a key.
+        let small = ui.ctx().screen_rect().height() < 640.0;
+        let hide = th().simple || small;
+        let rows = several && (open || !hide);
+        let any_removed = !self.voices.removed.is_empty();
+        let mut removed = self.removed_open && any_removed;
+        let show_removed = removed;
+        // And there they take the place of the other keys.
+        let keys = !small || !(rows || removed);
         let chosen = self.selected.filter(|&i| self.retakeable(i).is_some());
         let (mut drill, mut again, mut back) = (None, None, false);
         section(
@@ -867,12 +880,16 @@ impl App {
                     ui.label(RichText::new("Not saved").color(th().miss))
                         .on_hover_text(why);
                 }
-                if several && th().simple {
+                if any_removed {
+                    ui.switch(&mut removed, "Removed")
+                        .on_hover_text("Kept for 7 days");
+                }
+                if several && hide {
                     ui.switch(&mut open, "Voices");
                 }
             },
             |ui| {
-                ui.horizontal_wrapped(|ui| {
+                let mut keys_row = |ui: &mut egui::Ui| {
                     ui.set_min_height(32.0);
                     if worst.is_some() {
                         ui.label(RichText::new(name).weak());
@@ -917,23 +934,41 @@ impl App {
                         back = ui.add_enabled(ready, Key::new("Undo retake")).clicked();
                     }
                     ui.add_space(10.0);
-                    ui.label(RichText::new("Voice delay").weak());
-                    if ui.key("-").on_hover_text("Voice sounds early").clicked() {
-                        nudge = -0.03;
-                    }
-                    ui.label(format!("{:+.0} ms", delay * 1000.0));
-                    if ui.key("+").on_hover_text("Voice sounds late").clicked() {
-                        nudge = 0.03;
-                    }
-                });
+                    // In one piece, also where the keys take two rows.
+                    let row = egui::Layout::left_to_right(Align::Center);
+                    ui.allocate_ui_with_layout(Vec2::new(200.0, 32.0), row, |ui| {
+                        ui.label(RichText::new("Voice delay").weak());
+                        if ui.key("-").on_hover_text("Voice sounds early").clicked() {
+                            nudge = -0.03;
+                        }
+                        ui.label(format!("{:+.0} ms", delay * 1000.0));
+                        if ui.key("+").on_hover_text("Voice sounds late").clicked() {
+                            nudge = 0.03;
+                        }
+                    });
+                };
+                if keys {
+                    ui.horizontal_wrapped(&mut keys_row);
+                }
                 if rows {
                     ui.add_space(4.0);
                     self.voice_rows(ui);
                 }
+                if show_removed {
+                    ui.add_space(4.0);
+                    self.removed_rows(ui);
+                }
             },
         );
         ui.add_space(6.0);
+        if small && removed && open {
+            // One of them at a time: the one just switched on.
+            (open, removed) = (!self.voices_open, self.voices_open);
+        }
         self.voices_open = open;
+        if any_removed {
+            self.removed_open = removed;
+        }
         if solo && self.hearing_take {
             let v = if self.only_me {
                 VocalMode::Karaoke
