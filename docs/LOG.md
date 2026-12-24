@@ -4,6 +4,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Warm-up: your range, a key that fits, and scales
+
+**What:** a screen opened from Start and from Karaoke. "Find range" listens: a note held for 0.8 s counts, a squeak or a slide does not. It shows how far a held note wanders in cents. Lowest and highest can be heard, corrected by hand and cleared. "Scales" plays five notes up and down, starting a semitone higher each time, within the range, and counts the notes you hit. When the range is known and another key would suit it better, Karaoke shows "Fits -2" beside Key; a click takes that key.
+
+**Why:** Phase 6. A song in the wrong key is the usual reason that a line cannot be sung.
+
+**How the key is found:** the share of the singing time inside the range, in the singer's best octave. Each semitone away from the original costs 1%, so a song that nearly fits stays as it is.
+
+**Checked:** made-up voices with a slide, a squeak and a wobble; keys for ranges that need moving up, down and by an octave; the key offered and taken on the screen.
+
+**Not tested:** with a real voice. The scales are heard through the speakers, so without headphones the microphone hears them too and may count them as yours. One range for everyone who uses the computer.
+
 ### Recall: fill in the hidden words
 
 **What:** a third exercise in Learn. Words of the line are hidden: every third one, then the second half, then the whole line. Type the next word or click it among a few others; the line is played when it is complete. A line done without help or mistakes goes on to the harder kind, and after the whole line its Recall lamp lights. "Show word" gives one away. The lyrics list hides the line you are on. Capitals, accents and punctuation do not matter, and one slip in a word of five letters or more is forgiven.

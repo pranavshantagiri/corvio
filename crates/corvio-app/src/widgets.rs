@@ -48,6 +48,10 @@ pub struct Melody<'a> {
     pub width: f64,
     /// The song may be moved by hand.
     pub free: bool,
+    /// Show your voice in the octave nearest the notes, not where it is.
+    pub any_octave: bool,
+    /// The singer's lowest and highest note.
+    pub range: Option<(i32, i32)>,
 }
 
 /// What a hand did to the note board.
@@ -127,6 +131,15 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
             }
         }
     }
+    if let Some((low, high)) = m.range {
+        let ends = [y_of(high as f32 + 0.5), y_of(low as f32 - 0.5)];
+        let inside = Rect::from_x_y_ranges(rect.x_range(), ends[0]..=ends[1]);
+        painter.rect_filled(inside, 0.0, th().you.gamma_multiply(0.06));
+        for y in ends {
+            let line = Stroke::new(1.0, th().you.gamma_multiply(0.6));
+            painter.hline(rect.x_range(), y, line);
+        }
+    }
     let half = if th().simple {
         (step * 0.7).clamp(6.0, 14.0)
     } else {
@@ -202,6 +215,9 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
 
     // Draw your voice in the octave nearest the tune.
     let place = |t: f64, p: f32| -> f32 {
+        if !m.any_octave {
+            return p.clamp(lo as f32, hi as f32);
+        }
         let target = take::note_at(m.notes, t, 1.5)
             .map_or((lo + hi) as f32 / 2.0, |n| (n.midi + m.key) as f32);
         take::fold(p, target).clamp(lo as f32, hi as f32)

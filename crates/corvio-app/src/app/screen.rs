@@ -349,6 +349,10 @@ impl App {
             o.dialog = ui.add(main).clicked();
             o.demo = ui.add(Key::new("Demo song").min_size(size)).clicked();
         });
+        ui.add_space(14.0);
+        if ui.add(Key::new("Warm-up").min_size(size)).clicked() {
+            self.go_to(Tab::Warm);
+        }
         if self.playing.opening() {
             ui.spinner();
         }
@@ -698,6 +702,8 @@ impl App {
                 names: self.set.note_names,
                 width: self.set.board_secs,
                 free,
+                any_octave: true,
+                range: None,
                 pale_notes: self.set.pale_notes,
                 note_edge: self.set.note_edge,
             },
@@ -1319,6 +1325,13 @@ impl App {
             if ui.key("+").on_hover_text("One semitone up").clicked() {
                 key += 1;
             }
+            // The range is known from the warm-up.
+            if let Some(best) = self.key_for_voice().filter(|b| *b != self.pitch) {
+                let k = ui.key(format!("Fits {}", key_text(best)));
+                if k.on_hover_text("The key that suits your range").clicked() {
+                    key = best;
+                }
+            }
             key = key.clamp(-6, 6);
             if key != self.pitch {
                 self.pitch = key;
@@ -1414,6 +1427,10 @@ impl App {
                     .clicked()
                 {
                     self.set_checking(!on);
+                }
+                let b = Key::new("Warm-up").min_size(Vec2::new(0.0, 34.0));
+                if ui.add(b).clicked() {
+                    self.go_to(Tab::Warm);
                 }
             }
             Way::Learn => {

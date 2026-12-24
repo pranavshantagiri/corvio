@@ -96,7 +96,7 @@ impl Look<'_> {
     }
 
     /// Names on the screen that `fits` accepts, with where they are.
-    fn names(&self, fits: impl Fn(&str) -> bool) -> Vec<(String, Pos2)> {
+    pub fn names(&self, fits: impl Fn(&str) -> bool) -> Vec<(String, Pos2)> {
         let all = self.app.query_all_by(|_| true);
         all.filter_map(|n| {
             let name = n.label().or_else(|| n.value())?;

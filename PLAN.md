@@ -117,7 +117,7 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Words: fill the gap, finish the line (Recall in Learn)
 - [ ] Words: pronunciation
 - [ ] More lyrics sources, opt-in, after checking terms
-- [ ] Warm-up: vocal range finder that suggests a key; hold a note
+- [x] Warm-up: vocal range finder that suggests a key; hold a note; scales
 - [x] Harmony, in the core only: key, parts above and below, slips onto the lead, a score for each move, a hummed guide (`harmony.rs`, `take.rs`, `Command::Hum`)
 - [x] Harmony on the Sing screen, in Karaoke: choose Lead, Above or Below; switch for the guide; show the lead faintly and the moves; then tick the next two
 - [x] Harmony (R11): find the key, build a part a third above or below, sing it alone and then against the lead

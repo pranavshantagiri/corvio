@@ -69,6 +69,9 @@ pub struct Settings {
     pub tune: bool,
     /// Learn hides words instead of listening to you.
     pub recall: bool,
+    /// Your range in notes (60 is middle C), or 0.
+    pub voice_low: f64,
+    pub voice_high: f64,
     /// A pass goes on to the next line.
     pub auto_next: bool,
     /// Start each line at the slowest speed.
@@ -132,6 +135,8 @@ impl Default for Settings {
             voice_delay: 0.0,
             tune: false,
             recall: false,
+            voice_low: 0.0,
+            voice_high: 0.0,
             auto_next: true,
             slow_first: false,
             pass_score: 65.0,
@@ -200,6 +205,8 @@ impl Settings {
             ("voice_delay", Num(&mut self.voice_delay, -0.5, 0.5)),
             ("tune", Yes(&mut self.tune)),
             ("recall", Yes(&mut self.recall)),
+            ("voice_low", Num(&mut self.voice_low, 0.0, 96.0)),
+            ("voice_high", Num(&mut self.voice_high, 0.0, 96.0)),
             ("auto_next", Yes(&mut self.auto_next)),
             ("slow_first", Yes(&mut self.slow_first)),
             ("pass_score", Num(&mut self.pass_score, 30.0, 95.0)),

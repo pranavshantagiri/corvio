@@ -28,6 +28,8 @@ PARTS = {
     "sing": f"open:{demo};click:Sing;wait:4;shot:{{t}}_listen;click:Karaoke;wait:.3;"
             "click:Record;wait:11.5;shot:{t}_recording;click:Stop;wait:2;shot:{t}_take;click:Above;click:Guide;"
             "wait:.3;shot:{t}_above;",
+    "warm": "click:Start;wait:.2;click:Warm-up;wait:.2;click:Find range;wait:9;shot:{t}_range;click:Stop;wait:.1;"
+            "click:Scales;wait:5;shot:{t}_scales;click:Stop;",
     "learn": f"open:{demo};click:Sing;click:Learn;wait:.5;shot:{{t}}_learn;click:Recall;"
              "wait:.1;click:Slowly line by line;wait:.5;shot:{t}_recall;click:Whole line;wait:.1;click:slowly;click:line;"
              "wait:.1;shot:{t}_recall2;click:by;wait:.05;click:line;wait:.3;shot:{t}_recall3;",

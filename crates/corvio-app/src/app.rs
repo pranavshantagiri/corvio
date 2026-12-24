@@ -46,6 +46,7 @@ mod player;
 mod recall;
 mod screen;
 mod sing;
+mod warm;
 use sing::{Finished, Singing, SongMap, Way};
 
 /// Formats offered in the Open dialog. Opus/WMA/WavPack/APE/AC3/DSD and the
@@ -106,6 +107,7 @@ struct Song {
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Start,
+    Warm,
     Player,
     Practice,
     Words,
@@ -241,6 +243,7 @@ pub struct App {
     /// Nothing but the lyrics, over the whole screen.
     big_lyrics: bool,
     recall: recall::Recall,
+    warm: warm::Warm,
     /// The part to sing in Karaoke, and whether it is hummed along.
     part: corvio_core::practice::harmony::Part,
     hum: bool,
@@ -533,6 +536,7 @@ impl App {
             listed_line: None,
             big_lyrics: false,
             recall: Default::default(),
+            warm: Default::default(),
             part: Default::default(),
             hum: false,
             hummed: None,
@@ -1763,6 +1767,11 @@ impl App {
                     .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
                     .show(ctx, |ui| self.start_screen(ui));
             }
+            Tab::Warm => {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
+                    .show(ctx, |ui| self.warm_screen(ui));
+            }
             Tab::Player => self.player_screen(ctx),
             Tab::Practice => {
                 self.sing_screen(ctx);
@@ -1900,6 +1909,9 @@ impl App {
     fn go_to(&mut self, tab: Tab) {
         if self.tab == tab {
             return;
+        }
+        if self.tab == Tab::Warm {
+            self.set_checking(false);
         }
         self.tab = tab;
         self.stop_singing();
