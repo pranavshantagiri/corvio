@@ -866,6 +866,10 @@ impl App {
         let hide = th().simple || small;
         let rows = several && (open || !hide);
         let any_removed = !self.voices.removed.is_empty();
+        let removed_name = format!("Removed ({})", self.voices.removed.len());
+        let playing = self.hearing_take && self.is_playing();
+        let icon = if playing { Icon::Pause } else { Icon::Play };
+        let mut hear_top = false;
         let mut removed = self.removed_open && any_removed;
         let show_removed = removed;
         // And there they take the place of the other keys.
@@ -876,12 +880,16 @@ impl App {
             ui,
             "Take",
             |ui| {
+                if !keys {
+                    let k = Key::icon(icon, "Play take").fill(th().you);
+                    hear_top = ui.add_enabled(ready, k).clicked();
+                }
                 if let Some(why) = &not_kept {
                     ui.label(RichText::new("Not saved").color(th().miss))
                         .on_hover_text(why);
                 }
                 if any_removed {
-                    ui.switch(&mut removed, "Removed")
+                    ui.switch(&mut removed, &removed_name)
                         .on_hover_text("Kept for 7 days");
                 }
                 if several && hide {
@@ -902,8 +910,6 @@ impl App {
                         }
                         ui.add_space(6.0);
                     }
-                    let playing = self.hearing_take && self.is_playing();
-                    let icon = if playing { Icon::Pause } else { Icon::Play };
                     let k = Key::icon(icon, "Play take")
                         .fill(th().you)
                         .min_size(Vec2::new(48.0, 32.0));
@@ -977,7 +983,7 @@ impl App {
             };
             self.send(Command::SetVocal(v));
         }
-        if let Some(from) = hear {
+        if let Some(from) = hear.or(hear_top.then_some(start)) {
             if self.hearing_take {
                 self.toggle_play();
             } else {
@@ -1513,7 +1519,15 @@ impl App {
             }
             Way::Along => {
                 let rec = Key::icon(Icon::Record, "Record").fill(th().you);
-                if ui.add(rec.min_size(big)).clicked() {
+                let over = self.voices.get().map(|f| f.name.clone());
+                let mut r = ui.add(rec.min_size(big));
+                if let Some(n) = &over {
+                    r = r.on_hover_text(format!("Replaces {n}"));
+                    let n: String = n.chars().take(12).collect();
+                    ui.label(RichText::new(n).weak())
+                        .on_hover_text("What Record replaces");
+                }
+                if r.clicked() {
                     self.start_singing(0.0);
                 }
                 if let Some((i, (s, _))) = self

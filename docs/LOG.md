@@ -4,6 +4,24 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 24 December 2026
 
+### Recordings: safe when saving fails, and never twice
+
+**What was possible, and now is not:**
+- With a library that could not be opened, Corvio could not be closed at all. It now closes when there is nothing to lose, and asks otherwise. "Saving" offers a way out after 5 seconds.
+- A voice whose saving had failed, and which was then deleted or retaken, was never written. It now goes to the disk and is listed under Removed.
+- A crash just after saving brought the same recording back a second time. The file written while singing now has the same name as the voice, so one is known to be the other.
+- If the kept voices came late, they took the place of what had just been recorded. They now go beside it, or under Removed when they do not fit.
+- A song that got no number in the library is tried again, and the next song does not start by itself while there are voices that cannot be saved.
+- A try that is not kept is deleted before Corvio closes. If the sound output hangs, the recording is judged by its own length.
+
+**On the screen:** what Record replaces stands beside it. `Removed (1)` shows how many there are, and one changed by a retake is called "Voice 1 before line 3". Play stays in a small window when the voices are open. Only whole rows are shown.
+
+**Left as it is:** every retake writes the whole voice again, about 11 MB a minute, and the old one is kept for 7 days. Deleting older ones sooner would save room at the cost of recordings.
+
+**Checked:** core tests (115) and app tests (36), with new ones for a voice deleted while saving fails, a file left beside its saved voice, and closing without a library. Pictures in both themes and sizes.
+
+**Not tested:** two Corvios at once, the keys of the closing question, a sound output that hangs.
+
 ### Hear the voices you have while recording a further one
 
 **What:** while a voice is recorded, the others sound along with the song: all of them for a further voice, all but the one shown when that one or a line of it is sung again. Muted ones stay silent, and each keeps its volume. The song is turned down to the level it has in the mix.

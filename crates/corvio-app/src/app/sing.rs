@@ -78,17 +78,6 @@ pub(super) struct Retake {
     to: Option<f64>,
 }
 
-/// Deletes the file, unless it was taken out.
-struct Discard(Option<PathBuf>);
-
-impl Drop for Discard {
-    fn drop(&mut self) {
-        if let Some(p) = self.0.take() {
-            std::thread::spawn(move || keep::remove(&p));
-        }
-    }
-}
-
 pub(super) struct Finished {
     pub(super) take: Take,
     pub(super) trace: Vec<Point>,
@@ -574,7 +563,13 @@ impl App {
             return;
         };
         s.mic.stop_tape(&mut s.rec);
-        let mut cut = Discard(s.cut.take());
+        let cut = s.cut.take();
+        // The same name, so that one is known to be the other.
+        let file = cut.as_ref().and_then(|c| {
+            let wav = c.with_extension("wav");
+            Some(wav.file_name()?.to_string_lossy().into_owned())
+        });
+        let file = file.unwrap_or_else(keep::new_file);
         self.send(Command::Pause);
         self.send(Command::SetRegion(None));
         self.send(Command::With(None));
@@ -596,10 +591,12 @@ impl App {
             // Stopped before the end: keep the old line.
             if end < to - 0.1 || to < from + 0.3 {
                 self.status = format!("Line {} kept as it was", line + 1);
+                self.discard(cut);
                 return;
             }
             self.voices.touched();
-            self.voices.keep.cuts.extend(cut.0.take());
+            self.voices.keep.cuts.extend(cut);
+            let mut renamed = None;
             if let Some(f) = self.voices.get_mut() {
                 let new = Take {
                     voice: Arc::new(s.rec),
@@ -612,7 +609,9 @@ impl App {
                 };
                 let old = f.take.clone();
                 f.take.join(&new, from, to);
-                let file = std::mem::replace(&mut f.file, keep::new_file());
+                let file = std::mem::replace(&mut f.file, file);
+                let name = format!("{} before line {}", f.name, line + 1);
+                renamed = Some((file.clone(), name));
                 f.before = Some((old, file));
                 self.status = match open {
                     true => format!("Replaced from line {}", line + 1),
@@ -620,10 +619,15 @@ impl App {
                 };
                 self.analyse_take();
             }
+            self.voices.keep.names.extend(renamed);
             return;
         }
+        // If the sound output hung, the song did not move, but you sang.
+        let sung = s.start + (s.rec.len() as f64 / sr as f64 - shift) * s.speed;
+        let end = if end - s.start < 1.0 { sung } else { end };
         if s.rec.len() < sr as usize || end - s.start < 1.0 {
             self.status = "Too short to keep.".into();
+            self.discard(cut);
             return;
         }
         let new = Finished {
@@ -641,7 +645,7 @@ impl App {
             moves: Vec::new(),
             part: self.part,
             rx: None,
-            file: keep::new_file(),
+            file,
             due: false,
             name: String::new(),
             volume: 1.0,
@@ -650,7 +654,7 @@ impl App {
             before: None,
         };
         self.voices.put(new, s.add);
-        self.voices.keep.cuts.extend(cut.0.take());
+        self.voices.keep.cuts.extend(cut);
         self.analyse_take();
         self.status = "Take finished".into();
     }

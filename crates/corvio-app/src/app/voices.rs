@@ -96,6 +96,10 @@ impl Voices {
                 self.away(self.now, voice, true);
             }
             None => {
+                // The kept ones came while it was being sung, at another pace.
+                if !self.goes_with(new.take.speed, new.take.key) {
+                    self.all.clear();
+                }
                 new.name = self.new_name();
                 self.all.push(new);
                 self.now = self.all.len() - 1;
@@ -162,7 +166,7 @@ impl Voices {
 
     /// A voice read back from the disk. One at another speed or key takes the
     /// place of all the others. False if there is no room, or it is there.
-    pub fn restore(&mut self, voice: Finished) -> bool {
+    pub fn restore(&mut self, mut voice: Finished) -> bool {
         if self.all.iter().any(|f| f.file == voice.file) {
             return false;
         }
@@ -176,8 +180,23 @@ impl Voices {
         self.mix = None;
         self.gone.retain(|g| g.voice.file != voice.file);
         self.removed.retain(|(k, _)| k.file != voice.file);
+        if self.all.iter().any(|f| f.name == voice.name) {
+            voice.name = self.new_name();
+        }
         self.all.push(voice);
         self.now = self.all.len() - 1;
+        true
+    }
+
+    /// An older voice beside these, if it goes with them.
+    pub fn join(&mut self, mut voice: Finished) -> bool {
+        if !self.goes_with(voice.take.speed, voice.take.key) || self.all.len() >= MOST {
+            return false;
+        }
+        if self.all.iter().any(|f| f.name == voice.name) {
+            voice.name = self.new_name();
+        }
+        self.all.push(voice);
         true
     }
 
@@ -306,23 +325,26 @@ impl App {
         let tall = if t.simple { 34.0 } else { 28.0 };
         // A small window needs the room for the notes.
         let small = ui.ctx().screen_rect().height() < 640.0;
-        let shown = if t.simple || small { 2.0 } else { 3.0 };
+        let shown = if small { 2.0 } else { 3.0 };
         let pass = self.set.pass_score;
         let (mut pick, mut delete, mut changed) = (None, None, false);
         let now = self.voices.now;
         let listed = (self.voices.all.len(), ui.ctx().screen_rect().height());
         let moved = self.voices.listed != listed;
         self.voices.listed = listed;
-        egui::ScrollArea::vertical()
-            .id_salt("voices")
-            .max_height(tall * shown)
+        let mut area = egui::ScrollArea::vertical().id_salt("voices");
+        if moved {
+            // In whole rows, with the one that is shown the last of them.
+            area = area.vertical_scroll_offset((now as f32 + 1.0 - shown).max(0.0) * tall);
+        }
+        area.max_height(tall * shown)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (i, f) in self.voices.all.iter_mut().enumerate() {
                     let size = Vec2::new(ui.available_width(), tall);
                     let row = egui::Layout::left_to_right(Align::Center);
-                    let line = ui.allocate_ui_with_layout(size, row, |ui| {
+                    ui.allocate_ui_with_layout(size, row, |ui| {
                         ui.set_min_height(tall);
                         let k = Key::new(format!("{}", i + 1)).on(i == now);
                         let k = k.min_size(Vec2::new(26.0, 0.0));
@@ -352,9 +374,6 @@ impl App {
                             delete = Some(i);
                         }
                     });
-                    if moved && i == now {
-                        line.response.scroll_to_me(None);
-                    }
                 }
             });
         if let Some(i) = pick {

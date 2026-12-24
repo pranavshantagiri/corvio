@@ -29,7 +29,7 @@ PARTS = {
             "click:Record;wait:11.5;shot:{t}_recording;click:Stop;wait:2;shot:{t}_take;click:Above;click:Guide;"
             "wait:.3;shot:{t}_above;",
     "voices": f"open:{demo};click:Sing;wait:4;click:Karaoke;wait:.3;click:Record;wait:9;click:Stop;wait:2;shot:{{t}}_voice;"
-              "click:Add voice;wait:12;click:Stop;wait:2;{open}click:Delete;wait:2;click:Removed;wait:.2;shot:{t}_removed;click:Undo delete;wait:.5;"
+              "click:Add voice;wait:12;click:Stop;wait:2;{open}click:Delete;wait:2;click:Removed (1);wait:.2;shot:{t}_removed;click:Undo delete;wait:.5;"
               "click:Add voice;wait:6;click:Stop;wait:2;shot:{t}_voices;"
               "size:820,560;wait:.2;shot:{t}_voices_small;size:1200,760;",
     "warm": "click:Start;wait:.2;click:Warm-up;wait:.2;click:Find range;wait:9;shot:{t}_range;click:Stop;wait:.1;"

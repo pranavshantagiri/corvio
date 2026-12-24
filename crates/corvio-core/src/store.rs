@@ -523,6 +523,19 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Whether there is a note of this file, taken away or not.
+    pub fn has_voice(&self, file: &str) -> Result<bool> {
+        let mut ask = self.conn.prepare("SELECT 1 FROM voices WHERE file = ?1")?;
+        Ok(ask.exists([file])?)
+    }
+
+    /// What a voice that was taken away is listed as.
+    pub fn name_removed(&self, file: &str, name: &str) -> Result<()> {
+        let sql = "UPDATE voices SET name = ?2 WHERE file = ?1 AND gone_at IS NOT NULL";
+        self.conn.execute(sql, params![file, name])?;
+        Ok(())
+    }
+
     pub fn forget_voice(&self, file: &str) -> Result<()> {
         let sql = "DELETE FROM voices WHERE file = ?1 AND gone_at IS NOT NULL";
         self.conn.execute(sql, [file])?;

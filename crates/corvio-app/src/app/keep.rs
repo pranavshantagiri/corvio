@@ -1,7 +1,7 @@
 //! Keeps recordings on the disk. A thread of its own writes and reads them;
 //! what cannot be written stays in memory and is tried again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{RecvTimeoutError, Sender};
 use std::time::Instant;
@@ -17,19 +17,27 @@ const DAYS: i64 = 7;
 type Sound = (Arc<Vec<f32>>, u32);
 
 /// All voices of a song as they are now.
-struct Save {
+#[derive(Default)]
+pub(super) struct Save {
     voices: Vec<(Kept, Sound)>,
     gone: Vec<String>,
     /// Not in the last save: new, or put back.
     back: Vec<String>,
     cuts: Vec<PathBuf>,
+    /// What voices taken away are listed as.
+    names: Vec<(String, String)>,
+    /// Left over from a save that failed, and taken away since. They go to
+    /// the disk like the others.
+    lost: Vec<(Kept, Sound)>,
 }
 
-enum Job {
+pub(super) enum Job {
     Save(SongId, Save),
     Load(SongId),
     /// Read a voice that was taken away.
     Fetch(SongId, Kept),
+    /// Delete the file of a try that is not kept.
+    Discard(PathBuf),
     /// Answer once everything before this is done, or why it is not.
     Flush(Sender<Result<(), String>>),
 }
@@ -66,6 +74,7 @@ pub(super) struct Keep {
     sent: Vec<Kept>,
     /// Files written while singing. Not needed once the voices are saved.
     pub(super) cuts: Vec<PathBuf>,
+    pub(super) names: Vec<(String, String)>,
     changed: Option<Instant>,
 }
 
@@ -74,7 +83,7 @@ pub(super) struct Keep {
 pub(super) enum Closing {
     #[default]
     No,
-    Saving(Receiver<Result<(), String>>),
+    Saving(Receiver<Result<(), String>>, Instant),
     /// They could not be saved. Ask.
     Failed(String),
     Now,
@@ -85,17 +94,33 @@ impl Keeper {
         let (tx, jobs) = channel();
         let (reply, rx) = channel();
         std::thread::spawn(move || {
+            // What was asked while the library could not be opened.
+            let mut early = VecDeque::new();
             let store = loop {
                 match Store::open(&db) {
                     Ok(s) => break s,
                     Err(e) => {
-                        // Jobs wait in the channel meanwhile.
                         let why = format!("The library cannot be opened: {e}");
-                        if reply.send(Reply::Unkept(Some(why))).is_err() {
+                        if reply.send(Reply::Unkept(Some(why.clone()))).is_err() {
                             return;
                         }
                         ctx.request_repaint();
-                        std::thread::sleep(Duration::from_secs(5));
+                        let until = Instant::now() + Duration::from_secs(5);
+                        loop {
+                            let left = until.saturating_duration_since(Instant::now());
+                            match jobs.recv_timeout(left) {
+                                Ok(Job::Flush(done)) => {
+                                    let save = |j: &Job| matches!(j, Job::Save(..));
+                                    let _ = done.send(match early.iter().any(save) {
+                                        true => Err(why.clone()),
+                                        false => Ok(()),
+                                    });
+                                }
+                                Ok(job) => early.push_back(job),
+                                Err(RecvTimeoutError::Timeout) => break,
+                                Err(RecvTimeoutError::Disconnected) => return,
+                            }
+                        }
                     }
                 }
             };
@@ -112,14 +137,21 @@ impl Keeper {
             };
             loop {
                 let wait = Duration::from_secs(if w.left.is_empty() { 3600 } else { 5 });
-                match jobs.recv_timeout(wait) {
+                let next = early.pop_front().map(Ok);
+                match next.unwrap_or_else(|| jobs.recv_timeout(wait)) {
+                    Ok(Job::Discard(file)) => keep::remove(&file),
                     Ok(Job::Save(song, mut save)) => {
                         // An older one that failed is replaced, but not what
-                        // it wanted taken away.
+                        // it wanted taken away, nor voices only it has.
                         if let Some(old) = w.left.remove(&song) {
                             save.gone.extend(old.gone);
                             save.back.extend(old.back);
                             save.cuts.extend(old.cuts);
+                            save.names.extend(old.names);
+                            let new = |k: &Kept| save.voices.iter().any(|v| v.0.file == k.file);
+                            let lost = old.voices.into_iter().chain(old.lost);
+                            let lost: Vec<_> = lost.filter(|v| !new(&v.0)).collect();
+                            save.lost = lost;
                         }
                         w.left.insert(song, save);
                         tell(Reply::Unkept(w.save_all().err()));
@@ -176,15 +208,21 @@ impl Worker {
             return Ok(());
         };
         // First the sound, then the note that it is there.
-        for (k, (voice, sr)) in &s.voices {
+        for (k, (voice, sr)) in s.voices.iter().chain(&s.lost) {
             keep::write(&self.dir.join(&k.file), voice, *sr)?;
         }
         let rows: Vec<Kept> = s.voices.iter().map(|v| v.0.clone()).collect();
+        let lost: Vec<Kept> = s.lost.iter().map(|v| v.0.clone()).collect();
+        self.store.set_voices(song, &lost, &[], &[])?;
         let mut gone = s.gone.clone();
+        gone.extend(lost.into_iter().map(|k| k.file));
         gone.retain(|g| rows.iter().all(|r| r.file != *g));
         let mut back = s.back.clone();
         back.retain(|b| rows.iter().any(|r| r.file == *b));
         self.store.set_voices(song, &rows, &gone, &back)?;
+        for (file, name) in &s.names {
+            self.store.name_removed(file, name)?;
+        }
         for c in &s.cuts {
             keep::remove(c);
         }
@@ -241,13 +279,24 @@ impl Worker {
                 continue;
             }
             // One that cannot be opened is being recorded by another Corvio.
+            if keep::cut_song(&path).ok() != Some(song) {
+                continue;
+            }
+            // Saved, but Corvio ended before it deleted this one.
+            let wav = path.with_extension("wav");
+            let file = wav.file_name().unwrap_or_default().to_string_lossy();
+            match self.store.has_voice(&file) {
+                Ok(false) => {}
+                Ok(true) => {
+                    keep::remove(&path);
+                    continue;
+                }
+                Err(_) => continue,
+            }
             let Ok((c, voice)) = keep::read_cut(&path) else {
                 continue;
             };
             let secs = voice.len() as f64 / c.sr as f64 - c.shift;
-            if c.song != song {
-                continue;
-            }
             if secs < 1.0 {
                 keep::remove(&path);
                 continue;
@@ -255,8 +304,12 @@ impl Worker {
             // All voices of a song have one speed and key.
             let first = rows.first().or(found.first());
             let odd = first.is_some_and(|k| (k.speed, k.key) != (c.speed, c.key));
+            // A voice whose note was never made. It may hold more than this.
+            if wav.exists() {
+                keep::remove(&wav);
+            }
             let k = Kept {
-                file: keep::new_file(),
+                file: file.into_owned(),
                 start: c.start,
                 end: c.start + secs * c.speed,
                 speed: c.speed,
@@ -264,7 +317,7 @@ impl Worker {
                 shift: c.shift,
                 delay: c.delay,
                 part: c.part,
-                name: "Cut off".into(),
+                name: "Recovered".into(),
                 volume: 1.0,
                 mute: false,
             };
@@ -378,6 +431,13 @@ impl App {
         (path, shift)
     }
 
+    /// Have the file of a try deleted, before Corvio closes.
+    pub(super) fn discard(&mut self, cut: Option<PathBuf>) {
+        if let (Some(c), Some(k)) = (cut, self.keeper()) {
+            let _ = k.tx.send(Job::Discard(c));
+        }
+    }
+
     fn keeper(&mut self) -> Option<&Keeper> {
         self.store.as_ref()?;
         if self.keeper.is_none() {
@@ -431,13 +491,17 @@ impl App {
         self.read_voices();
         let until = Instant::now() + Duration::from_secs(5);
         while self.voices.keep.state == State::Reading {
+            // They come when it can be opened.
+            if self.unkept.is_some() {
+                return false;
+            }
             let left = until.saturating_duration_since(Instant::now());
             let r = self.keeper.as_ref().map(|k| k.rx.recv_timeout(left));
             match r {
                 Some(Ok(r)) => self.take_in_reply(r),
                 _ => {
-                    self.voices.keep.state = State::Read;
-                    self.status = "Could not read the recordings".into();
+                    self.status = "The recordings are still being read".into();
+                    return false;
                 }
             }
         }
@@ -468,11 +532,23 @@ impl App {
                 }
                 self.voices.keep.state = State::Read;
                 self.voices.keep.sent = voices.iter().map(|v| v.0.clone()).collect();
-                if !voices.is_empty() {
-                    self.voices.all = voices.into_iter().map(finished).collect();
-                    self.voices.now = 0;
-                    self.mix_voices();
+                if voices.is_empty() {
+                    return;
                 }
+                // Something may have been recorded before they came. Then they
+                // go beside it, or under Removed if they do not fit it.
+                let first = self.voices.all.is_empty();
+                for f in voices.into_iter().map(finished) {
+                    if first {
+                        self.voices.all.push(f);
+                    } else if !self.voices.join(f) {
+                        self.status = "Older voices are under Removed".into();
+                    }
+                }
+                if let Some(s) = self.singing.as_mut().filter(|_| first) {
+                    s.add = true;
+                }
+                self.mix_voices();
             }
         }
     }
@@ -490,12 +566,19 @@ impl App {
 
     pub(super) fn keep_voices(&mut self) {
         let now: Vec<Kept> = self.voices.all.iter().map(kept).collect();
-        let Some(id) = self.song.as_ref().and_then(|s| s.id) else {
-            return;
-        };
         if now == self.voices.keep.sent {
             return;
         }
+        if let (Some(st), Some(s)) = (&self.store, &mut self.song) {
+            if s.id.is_none() {
+                let path = s.path.to_string_lossy();
+                let id = st.identify_song(&s.print, &s.title, &s.artist, &path, s.duration);
+                s.id = id.ok();
+            }
+        }
+        let Some(id) = self.song.as_ref().and_then(|s| s.id) else {
+            return;
+        };
         let sent = &self.voices.keep.sent;
         let missing = |from: &[Kept], of: &[Kept]| -> Vec<String> {
             let files = from.iter().map(|k| k.file.clone());
@@ -511,10 +594,13 @@ impl App {
             gone,
             back,
             cuts,
+            names: self.voices.keep.names.clone(),
+            lost: Vec::new(),
         };
         let Some(k) = self.keeper() else { return };
         if k.tx.send(Job::Save(id, save)).is_ok() {
             self.voices.keep.cuts.clear();
+            self.voices.keep.names.clear();
             self.voices.keep.sent = now;
             self.voices.keep.changed = None;
         } else {
@@ -554,7 +640,7 @@ impl App {
                     // not be drawn again, so it is worth a short wait.
                     match rx.recv_timeout(Duration::from_secs(2)) {
                         Ok(done) => self.closed(done),
-                        Err(RecvTimeoutError::Timeout) => Closing::Saving(rx),
+                        Err(RecvTimeoutError::Timeout) => Closing::Saving(rx, Instant::now()),
                         Err(_) => Closing::Failed("The recordings cannot be saved".into()),
                     }
                 }
@@ -562,10 +648,11 @@ impl App {
             if !matches!(self.closing, Closing::Now) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
-        } else if asked && matches!(self.closing, Closing::Saving(_)) {
+        } else if asked && matches!(self.closing, Closing::Saving(..)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
-        if let Closing::Saving(rx) = &self.closing {
+        if let Closing::Saving(rx, _) = &self.closing {
+            ctx.request_repaint_after(Duration::from_millis(500));
             if let Ok(done) = rx.try_recv() {
                 self.closing = self.closed(done);
                 if matches!(self.closing, Closing::Now) {
@@ -583,7 +670,7 @@ impl App {
     }
 
     /// Voices without a place in the library, whatever the keeper says.
-    fn not_kept_here(&self) -> Option<String> {
+    pub(super) fn not_kept_here(&self) -> Option<String> {
         let id = self.song.as_ref().and_then(|s| s.id);
         self.not_kept()
             .filter(|_| self.store.is_none() || id.is_none())
@@ -592,7 +679,8 @@ impl App {
     /// While closing: what is going on, or the question.
     pub(super) fn closing_window(&mut self, ctx: &egui::Context) {
         let failed = match &self.closing {
-            Closing::Saving(_) => None,
+            Closing::Saving(_, since) if since.elapsed().as_secs() < 5 => None,
+            Closing::Saving(..) => Some("The disk does not answer.".into()),
             Closing::Failed(why) => Some(why.clone()),
             _ => return,
         };
@@ -696,7 +784,7 @@ mod tests {
             panic!("waited in vain");
         };
         until(&mut look, &|a| a.voices.removed.len() == 1);
-        look.run("click:Removed;wait:0.2;click:Restore");
+        look.run("click:Removed (1);wait:0.2;click:Restore");
         until(&mut look, &|a| a.voices.all.len() == 3);
         {
             let state = look.app.state();
@@ -736,19 +824,11 @@ mod tests {
             mute: false,
         };
         let voices = vec![(k.clone(), (Arc::new(vec![0.1; 100]), 8000))];
-        let (gone, back, cuts) = Default::default();
-        keeper
-            .tx
-            .send(Job::Save(
-                id,
-                Save {
-                    voices,
-                    gone,
-                    back,
-                    cuts,
-                },
-            ))
-            .unwrap();
+        let save = |voices| Save {
+            voices,
+            ..Default::default()
+        };
+        keeper.tx.send(Job::Save(id, save(voices))).unwrap();
         let flush = || {
             let (tx, rx) = channel();
             keeper.tx.send(Job::Flush(tx)).unwrap();
@@ -756,9 +836,21 @@ mod tests {
         };
         assert!(flush().is_err(), "a failure must be told before closing");
         assert!(st.voices(id).unwrap().is_empty());
+        // Deleted before it could be saved: it is written all the same.
+        let two = Kept {
+            file: keep::new_file(),
+            ..k.clone()
+        };
+        let sound = (Arc::new(vec![0.1; 100]), 8000);
+        let next = save(vec![(two.clone(), sound)]);
+        keeper.tx.send(Job::Save(id, next)).unwrap();
+        assert!(flush().is_err());
         std::fs::remove_file(&place).unwrap();
         assert_eq!(flush(), Ok(()));
-        assert_eq!(st.voices(id).unwrap(), [k]);
+        assert_eq!(st.voices(id).unwrap(), [two]);
+        let removed = st.removed_voices(id).unwrap();
+        assert!(removed.len() == 1 && removed[0].0 == k);
+        assert!(place.join(&k.file).exists());
     }
 
     #[test]
@@ -809,5 +901,61 @@ mod tests {
         let left = std::fs::read_dir(&dir).unwrap().flatten();
         let cut = |f: &std::fs::DirEntry| f.path().extension().is_some_and(|e| e == "cut");
         assert_eq!(left.filter(cut).count(), 1, "the other song's");
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_opened_does_not_hold_up_closing() {
+        let dir = data_dir().join("NoLibrary");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A folder is no library.
+        let keeper = Keeper::new(dir.clone(), dir, egui::Context::default());
+        let flush = || {
+            let (tx, rx) = channel();
+            keeper.tx.send(Job::Flush(tx)).unwrap();
+            rx.recv_timeout(Duration::from_secs(20)).unwrap()
+        };
+        assert_eq!(flush(), Ok(()), "there is nothing to lose");
+        keeper.tx.send(Job::Save(1, Save::default())).unwrap();
+        assert!(flush().is_err());
+    }
+
+    #[test]
+    fn a_saved_voice_does_not_come_back_twice() {
+        let dir = data_dir().join("Twice");
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("twice.db")).unwrap();
+        let id = store
+            .identify_song(&[7; 300], "T", "A", "t.wav", 60.0)
+            .unwrap();
+        let c = keep::Cut {
+            song: id,
+            sr: 8000,
+            key: 0,
+            part: Default::default(),
+            start: 0.0,
+            speed: 1.0,
+            delay: 0.0,
+            shift: 0.0,
+        };
+        let mut f = keep::CutFile::create(&dir, &c).unwrap();
+        f.push(&[0.3; 40_000], 0.0).unwrap();
+        let cut = f.path.clone();
+        drop(f);
+        let mut w = Worker {
+            store,
+            dir,
+            left: HashMap::new(),
+        };
+        assert_eq!(w.load(id).0.len(), 1);
+        // As if Corvio had ended before it was deleted.
+        let mut f = std::fs::File::create(&cut).unwrap();
+        let mut head = b"CorvioC1".to_vec();
+        head.extend(0f64.to_le_bytes());
+        head.extend(id.to_le_bytes());
+        head.extend([0; 40]);
+        std::io::Write::write_all(&mut f, &head).unwrap();
+        drop(f);
+        assert_eq!(w.load(id).0.len(), 1);
+        assert!(!cut.exists());
     }
 }

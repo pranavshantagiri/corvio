@@ -186,6 +186,16 @@ pub fn remove(path: &Path) {
     let _ = patiently(|| std::fs::remove_file(path));
 }
 
+/// Which song a recording that was cut off is of.
+pub fn cut_song(path: &Path) -> Result<i64> {
+    let mut x = [0; 24];
+    patiently(|| File::open(path))?.read_exact(&mut x)?;
+    if &x[..8] != CUT {
+        bail!("not a recording of Corvio's");
+    }
+    Ok(i64::from_le_bytes(x[16..].try_into()?))
+}
+
 /// Read a recording that was cut off. Fails while it is still being made.
 pub fn read_cut(path: &Path) -> Result<(Cut, Vec<f32>)> {
     let mut x = Vec::new();

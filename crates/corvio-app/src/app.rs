@@ -87,6 +87,8 @@ struct Song {
     track: SharedTrack,
     id: Option<SongId>,
     path: PathBuf,
+    /// What it is known by, whatever its file is called.
+    print: Vec<u32>,
     title: String,
     artist: String,
     album: Option<String>,
@@ -820,6 +822,7 @@ impl App {
             track: r.track.clone(),
             id,
             path: r.path.clone(),
+            print: r.fp,
             title: title.clone(),
             artist: artist.clone(),
             album: r.meta.album.clone(),
@@ -1761,7 +1764,9 @@ impl App {
             || self.scrub.is_some()
             || self.tap_sync.is_some()
             || self.word_taps.is_some()
-            || self.delay_taps.is_some();
+            || self.delay_taps.is_some()
+            // Going on would lose them.
+            || self.not_kept_here().is_some();
         self.playing.hold(busy);
 
         if self.big_lyrics {
