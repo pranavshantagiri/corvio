@@ -1,0 +1,53 @@
+# Words singers meet. group | word | meaning
+Voice | Chest voice | The lower part of the voice, felt in the chest. Most speech is here.
+Voice | Head voice | The higher part of the voice, felt in the head.
+Voice | Mixed voice | Between chest and head voice, so that the change cannot be heard.
+Voice | Passaggio | The notes where the voice wants to change from chest to head.
+Voice | Falsetto | A light, airy sound above the usual range.
+Voice | Belt | A loud, bright sound carried high, as in musicals.
+Voice | Twang | A sharp, ringing edge that carries without more air.
+Voice | Vibrato | A small, even wave in pitch on a held note.
+Voice | Straight tone | A held note without vibrato.
+Voice | Vocal fry | The creaky sound below the lowest notes.
+Voice | Tessitura | Where most notes of a song lie, not its highest and lowest.
+Voice | Timbre | The colour of a voice: what tells two singers on one note apart.
+Breath | Support | Steady pressure from the muscles of the trunk, so the tone does not sag.
+Breath | Diaphragm | The muscle below the lungs that draws the air in.
+Breath | Phrase | The words sung on one breath.
+Breath | Onset | How a note begins: with air, softly, or with a click.
+Breath | Catch breath | A quick, silent breath between two words.
+Notes | Pitch | How high or low a note is.
+Notes | Semitone | The smallest usual step: one key on a piano to the next.
+Notes | Octave | Twelve semitones. The same note, higher or lower.
+Notes | Interval | The distance between two notes.
+Notes | Scale | Notes in order, step by step, up or down.
+Notes | Key | The note and scale a song feels at home in.
+Notes | Transpose | To move a whole song higher or lower.
+Notes | Sharp | A little too high. Also: a semitone up.
+Notes | Flat | A little too low. Also: a semitone down.
+Notes | Cent | A hundredth of a semitone.
+Notes | Harmony | Other notes sung at the same time as the tune.
+Notes | Melisma | One syllable sung over several notes.
+Notes | Riff | A quick run of notes used as an ornament.
+Notes | Portamento | Sliding from one note to the next.
+Notes | A cappella | Singing without instruments.
+Time | Tempo | How fast the beat goes, in beats per minute.
+Time | Downbeat | The first beat of a bar.
+Time | Syncopation | Singing between the beats, not on them.
+Time | Rubato | Stretching some notes and hurrying others, by feeling.
+Time | Pick-up | Notes sung before the first full bar.
+Time | Fermata | A note held as long as the singer likes.
+Time | Staccato | Notes cut short, with gaps between them.
+Time | Legato | Notes joined without gaps.
+Loudness | Dynamics | How loud and soft change through a song.
+Loudness | Crescendo | Growing louder.
+Loudness | Diminuendo | Growing softer.
+Loudness | Forte | Loud.
+Loudness | Piano | Soft. The instrument is named after it.
+Loudness | Accent | One note or word sung harder than the rest.
+Song | Verse | The part that tells the story. The tune returns, the words change.
+Song | Chorus | The part that returns with the same words.
+Song | Bridge | A part heard once, unlike the rest, often before the last chorus.
+Song | Hook | The bit that stays in your head.
+Song | Ad lib | Something sung freely over or after the written tune.
+Song | Coda | A closing part of its own.

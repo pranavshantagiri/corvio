@@ -32,7 +32,8 @@ PARTS = {
               "click:Add voice;wait:6;click:Stop;wait:2;shot:{t}_voices;"
               "size:820,560;wait:.2;shot:{t}_voices_small;size:1200,760;",
     "warm": "click:Warm-up;wait:.2;click:Find range;wait:9;shot:{t}_range;click:Stop;wait:.1;"
-            "click:Scales;wait:5;shot:{t}_scales;click:Stop;",
+            "click:Scales;wait:5;shot:{t}_scales;click:Stop;click:Start routine;wait:7;shot:{t}_breath;click:Five notes down;wait:8;shot:{t}_routine;click:Stop routine;"
+            "click:Words;click:Singing words;wait:.2;click:Vibrato;wait:.4;shot:{t}_words;",
     "dub": f"open:{demo};click:Words;click:Dub;wait:.2;click:Your line 1;type:Bring it home to tea;key:Enter;wait:.2;"
            "type:Slowly dine by the fire;wait:.2;click:6 / 5;wait:.2;shot:{t}_dub;click:Sing it;wait:.2;shot:{t}_dub_sing;",
     "learn": f"open:{demo};click:Learn;wait:.5;shot:{{t}}_learn;click:Recall;"
@@ -41,7 +42,9 @@ PARTS = {
     "rest": f"open:{demo};click:Library;wait:.1;click:Recordings;wait:.2;shot:{{t}}_recordings;click:Songs;wait:.3;shot:{{t}}_songs_playing;click:Settings;wait:.3;shot:{{t}}_settings;"
             "click:Library;wait:.1;click:Covers;wait:.3;shot:{t}_start_song;",
     "small": f"size:820,560;open:{demo};click:Karaoke;wait:1;shot:{{t}}_small_sing;click:Player;wait:.3;"
-             "shot:{t}_small_player;",
+             "shot:{t}_small_player;click:Learn;wait:.3;shot:{t}_small_learn;click:Library;wait:.3;shot:{t}_small_library;"
+             "click:Warm-up;wait:.3;shot:{t}_small_warm;click:Words;click:Singing words;wait:.3;shot:{t}_small_words;"
+             "click:Settings;wait:.3;shot:{t}_small_settings;size:1200,760;",
 }
 themes = os.environ.get("THEMES", "black,dusk").split(",")
 parts = os.environ.get("PARTS", ",".join(PARTS)).split(",")

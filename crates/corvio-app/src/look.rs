@@ -297,7 +297,7 @@ fn every_screen_opens() {
         ("Karaoke", "Demo song"),
         ("Learn", "Demo song"),
         ("Warm-up", "Find range"),
-        ("Words", "Words"),
+        ("Words", "Add all"),
         ("Review", "None due, 0 in deck"),
         ("Settings", "Theme"),
     ] {

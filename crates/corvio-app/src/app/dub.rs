@@ -8,7 +8,6 @@ use corvio_core::lyrics::{dub, sounds};
 #[derive(Default)]
 pub(super) struct Dub {
     /// The Words screen shows this instead of the lyrics.
-    pub open: bool,
     /// Karaoke shows these words instead of the song's.
     pub sing: bool,
     /// Your words, line by line.
@@ -32,9 +31,7 @@ pub(super) struct Dub {
 impl App {
     /// Read the words saved for this song.
     pub(super) fn load_dub(&mut self) {
-        let open = self.dub.open;
         self.dub = Dub {
-            open,
             edits: self.dub.edits + 1,
             ..Dub::default()
         };
@@ -308,21 +305,22 @@ impl App {
 
     /// The keys in the title bar of the Words screen, right to left.
     pub(super) fn dub_keys(&mut self, ui: &mut egui::Ui) {
-        for (review, dub, name) in [
-            (true, false, "Review"),
-            (false, true, "Dub"),
-            (false, false, "Lyrics"),
+        use vocabulary::Page;
+        let page = self.words_shown();
+        for (this, name) in [
+            (Page::Review, "Review"),
+            (Page::Starter, "Singing words"),
+            (Page::Dub, "Dub"),
+            (Page::Lyrics, "Lyrics"),
         ] {
-            if self.song.is_none() && dub {
+            if self.song.is_none() && matches!(this, Page::Dub | Page::Lyrics) {
                 continue;
             }
-            let on = self.reviewing == review && (review || self.dub.open == dub);
-            if ui.add(Key::new(name).on(on)).clicked() {
-                self.reviewing = review;
-                self.dub.open = dub && !review;
+            if ui.add(Key::new(name).on(page == this)).clicked() {
+                self.words_page = this;
             }
         }
-        if !self.dub.open || self.reviewing || self.song.is_none() {
+        if page != Page::Dub {
             return;
         }
         ui.add_space(10.0);

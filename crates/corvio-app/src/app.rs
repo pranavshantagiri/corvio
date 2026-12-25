@@ -39,10 +39,10 @@ use crate::settings::Settings;
 use crate::theme::{self, th, Theme};
 use crate::widgets::{self, fmt_time};
 
+mod along;
 mod by_hand;
 mod deck;
 mod dub;
-mod along;
 mod keep;
 mod library;
 mod options;
@@ -52,6 +52,7 @@ mod recall;
 mod screen;
 mod shell;
 mod sing;
+mod vocabulary;
 mod voices;
 mod wall;
 mod warm;
@@ -241,8 +242,12 @@ pub struct App {
     left: Option<shell::Left>,
     /// The window is a small bar, and the size to go back to.
     mini: Option<(Vec2, bool)>,
-    /// Words shows what is due for another look.
-    reviewing: bool,
+    /// Corvio was started again, perhaps with a song to open.
+    pub called: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
+    /// The page of Words that is open.
+    words_page: vocabulary::Page,
+    /// The words that are on a card already.
+    card_fronts: std::collections::HashSet<String>,
     map: SongMap,
     singing: Option<Singing>,
     voices: voices::Voices,
@@ -323,7 +328,7 @@ fn data_dir() -> PathBuf {
 }
 
 #[cfg_attr(test, allow(dead_code))]
-fn own_data_dir() -> PathBuf {
+pub fn own_data_dir() -> PathBuf {
     if let Some(dir) = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf))
@@ -550,7 +555,9 @@ impl App {
             way: Way::Along,
             left: None,
             mini: None,
-            reviewing: false,
+            called: None,
+            words_page: Default::default(),
+            card_fronts: Default::default(),
             map: SongMap::default(),
             singing: None,
             voices: Default::default(),
@@ -1090,6 +1097,18 @@ impl App {
         self.status = format!("Lyrics shifted {:+.2} s.", secs);
     }
 
+    /// Someone started Corvio again: show this one instead.
+    fn come_forward(&mut self, ctx: &egui::Context) {
+        let Some(song) = self.called.as_ref().and_then(|c| c.try_recv().ok()) else {
+            return;
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if let Some(song) = song {
+            self.open_song(song);
+        }
+    }
+
     fn poll_background(&mut self) {
         let (arrived, trouble) = {
             let mut p = self.playing.state();
@@ -1466,6 +1485,7 @@ impl App {
         let Some(st) = &self.store else { return };
         let now = srs::now();
         self.due_cards = st.due_cards(now, 200).unwrap_or_default();
+        self.card_fronts = st.card_fronts().unwrap_or_default();
         self.card_revealed = false;
         self.library = st.songs().unwrap_or_default();
         self.shelf.wall.edition += 1;
@@ -1752,6 +1772,7 @@ impl App {
         if let Some(e) = &mut self.engine {
             e.collect_garbage();
         }
+        self.come_forward(ctx);
         self.poll_background();
         self.update_song_map();
         self.tick_singing();
@@ -1825,7 +1846,10 @@ impl App {
                 self.sing_screen(ctx);
             }
             Tab::Words => {
-                self.side_panel(ctx);
+                let page = self.words_shown();
+                if matches!(page, vocabulary::Page::Lyrics | vocabulary::Page::Dub) {
+                    self.side_panel(ctx);
+                }
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
                     .show(ctx, |ui| {
@@ -1835,15 +1859,18 @@ impl App {
                         section(
                             ui,
                             match () {
-                                _ if self.reviewing => "Review",
-                                _ if self.dub.open => "Dub",
+                                _ if page == vocabulary::Page::Review => "Review",
+                                _ if page == vocabulary::Page::Starter => "Singing words",
+                                _ if page == vocabulary::Page::Dub => "Dub",
                                 _ => "Lyrics",
                             },
                             |_| {},
                             |ui| {
-                                if self.reviewing {
+                                if page == vocabulary::Page::Review {
                                     self.review_view(ui)
-                                } else if self.dub.open {
+                                } else if page == vocabulary::Page::Starter {
+                                    self.starter_view(ui)
+                                } else if page == vocabulary::Page::Dub {
                                     self.dub_view(ui)
                                 } else {
                                     self.lyrics_view(ui)

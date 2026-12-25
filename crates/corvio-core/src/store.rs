@@ -869,6 +869,13 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// What is written on the front of every card.
+    pub fn card_fronts(&self) -> Result<std::collections::HashSet<String>> {
+        let mut all = self.conn.prepare("SELECT front FROM cards")?;
+        let rows = all.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn card_count(&self) -> Result<i64> {
         Ok(self
             .conn

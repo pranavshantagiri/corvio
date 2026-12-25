@@ -30,7 +30,10 @@ impl Sieve {
     pub(super) fn lets(&self, t: &corvio_core::library::TrackRow) -> bool {
         self.genre.as_ref().is_none_or(|g| *g == t.genre)
             && self.decade.is_none_or(|d| d == t.year / 10 * 10)
-            && self.format.as_ref().is_none_or(|f| *f == format_of(&t.path))
+            && self
+                .format
+                .as_ref()
+                .is_none_or(|f| *f == format_of(&t.path))
     }
 }
 
@@ -123,19 +126,17 @@ fn hash(s: &str) -> u32 {
 
 /// The colour of an artist or group: always the same one.
 pub(super) fn colour_of(name: &str) -> Color32 {
-    let hue = (hash(name) >> 7) % 14;
+    hue(((hash(name) >> 7) % 14) as f32 / 14.0)
+}
+
+/// A colour for one of several groups, `h` from 0 to 1.
+pub(super) fn hue(h: f32) -> Color32 {
     let (s, v) = if th().is_light() {
         (0.55, 0.72)
     } else {
         (0.62, 0.70)
     };
-    egui::ecolor::HsvaGamma {
-        h: hue as f32 / 14.0,
-        s,
-        v,
-        a: 1.0,
-    }
-    .into()
+    egui::ecolor::HsvaGamma { h, s, v, a: 1.0 }.into()
 }
 
 /// Fill a grid from the top left without holes. Each tile gets the size it
@@ -230,8 +231,7 @@ impl App {
             groups.entry(name(a)).or_default().push(i);
         }
         // Those with one album would be as many blocks as covers.
-        let (mut groups, alone): (Vec<_>, Vec<_>) =
-            groups.into_iter().partition(|g| g.1.len() > 1);
+        let (mut groups, alone): (Vec<_>, Vec<_>) = groups.into_iter().partition(|g| g.1.len() > 1);
         let alone: Vec<usize> = alone.into_iter().flat_map(|g| g.1).collect();
         if !alone.is_empty() {
             groups.push((String::new(), alone));
@@ -740,9 +740,19 @@ fn choice(ui: &mut egui::Ui, name: &str, n: &str, on: bool, color: Option<Color3
     let mut job = egui::text::LayoutJob::simple_singleline(name.into(), small, ink);
     job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 60.0);
     let g = p.layout_job(job);
-    p.galley(pos2(r.left() + 20.0, r.center().y - g.size().y * 0.5), g, ink);
+    p.galley(
+        pos2(r.left() + 20.0, r.center().y - g.size().y * 0.5),
+        g,
+        ink,
+    );
     let right = r.right_center() - vec2(6.0, 0.0);
-    p.text(right, Align2::RIGHT_CENTER, n, FontId::proportional(11.0), t.weak);
+    p.text(
+        right,
+        Align2::RIGHT_CENTER,
+        n,
+        FontId::proportional(11.0),
+        t.weak,
+    );
     resp.clicked()
 }
 

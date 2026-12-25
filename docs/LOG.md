@@ -20,6 +20,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 **Checked:** pictures in Black and Dusk, app tests.
 
+### Words: singing words, and review beside them
+
+**What:** Words has a page with 52 words singers meet, from "Chest voice" to "Coda". A click turns a card over to its meaning; the plus adds it to Review. "Add all" adds the rest. The page opens by itself when no song is open. Review tells how many cards are due.
+
+**Why:** Phase 6b.5. Words was empty without a song, and nobody could see what Review was for.
+
+**How:** `app/vocabulary.rs` and `assets/words.txt`, one line per word, so that anybody can add some. The meanings were written for Corvio.
+
+**Checked:** a test that adds all words and finds them in Review; pictures.
+
 ### Warm-up: a routine to follow
 
 **What:** at the right, eight exercises of about six minutes together. "Start routine" goes through them; a click on one starts there. It shows what to sing on and how, counts breaths with lamps, plays the notes and draws them with your voice. "Read more" links to seven pages of voice clinics and music schools. The buttons are larger.
