@@ -19,6 +19,13 @@ const TALL: f32 = 42.0;
 /// The colour that stands for learning.
 pub(super) fn learn_colour() -> Color32 {
     let t = th();
+    let hue = |c: Color32| egui::ecolor::HsvaGamma::from(c).h;
+    let apart = (hue(t.throat) - hue(t.miss)).abs();
+    if apart.min(1.0 - apart) < 0.12 {
+        // Stop has this colour already.
+        let (h, s, v) = (0.76, 0.48, if t.is_light() { 0.72 } else { 0.98 });
+        return egui::ecolor::HsvaGamma { h, s, v, a: 1.0 }.into();
+    }
     let by = if t.is_light() { -0.15 } else { 0.38 };
     crate::theme::shade(t.throat, by)
 }

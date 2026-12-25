@@ -307,10 +307,11 @@ impl App {
         let (mut save, mut out) = (false, None);
         section(
             ui,
-            &format!("Queue   {len}"),
+            "Queue",
             |ui| {
                 Self::pop_key(ui, &mut out, Pane::Queue);
-                save = ui.key("Save as playlist").clicked();
+                let k = ui.add_enabled(len > 0, Key::new("Save"));
+                save = k.on_hover_text("As a playlist").clicked();
             },
             |ui| {
                 ui.set_height(full - if th().simple { 52.0 } else { 42.0 });
@@ -451,6 +452,7 @@ impl App {
                         range: (-most, most),
                         step: 0.5,
                         home: 0.0,
+                        from: 0.0,
                     };
                     crate::hud::fader(ui, v, &d, Vec2::new(wide, tall));
                 }

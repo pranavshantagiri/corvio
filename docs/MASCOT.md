@@ -4,7 +4,7 @@ The mascot is a crow whose eye is a vinyl record. Crows are good mimics, and thi
 
 ## In the app
 
-His name is Crovious. He sits on the edge of a cover on the front page, hops to another when clicked and says something in his text box; clicking him gets another line. His lines are in `mascot.rs`. Settings > Start removes him or his box. His shapes and joints are in `art/crovious`. Moving him is put off; the table below is the plan for that, and was built once in the first alpha.
+His name is Crovious. He has a place of his own among the covers on the front page, another one at each start. Clicking him makes him jump and say something else in his text box. His lines are in `mascot.rs`. Settings > Start removes him or his box. His shapes and joints are in `art/crovious`. Moving him is put off; the table below is the plan for that, and was built once in the first alpha.
 
 
 | What is happening | What the crow does |

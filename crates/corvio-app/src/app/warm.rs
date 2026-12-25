@@ -407,13 +407,22 @@ impl App {
             .breaths
             .iter()
             .find(|b| (b.0..b.1).contains(&now));
+        let right = r.right() - 20.0;
+        if self.warm.over > 0 {
+            let big = egui::FontId::proportional(20.0);
+            let small = egui::FontId::proportional(13.0);
+            let n = format!("{} of {}", self.warm.hit, self.warm.over);
+            let at = egui::pos2(right, r.center().y - 13.0);
+            p.text(at, egui::Align2::RIGHT_CENTER, n, big, t.you);
+            let at = egui::pos2(right, r.center().y + 13.0);
+            p.text(at, egui::Align2::RIGHT_CENTER, "Notes hit", small, t.weak);
+        }
         let (word, left, of, color) = match (breath, first) {
             (Some(&(a, b, true)), _) => ("Breathe in", b - now, b - a, t.song),
             (Some(&(a, b, false)), _) => ("Hiss", b - now, b - a, t.you),
             (None, Some(f)) if now < f => ("Ready", f - now, 4.0, t.weak),
             _ => return,
         };
-        let right = r.right() - 20.0;
         let at = egui::pos2(right, r.center().y - 13.0);
         let big = egui::FontId::proportional(20.0);
         p.text(at, egui::Align2::RIGHT_CENTER, word, big, color);
@@ -444,7 +453,17 @@ impl App {
                 ..Default::default()
             }))
             .show_inside(ui, |ui| self.routine_panel(ui));
-        let foot = if t.simple { 126.0 } else { 90.0 };
+        // With the range in two rows when there is no room for one.
+        let narrow = if ui.available_width() < 620.0 {
+            48.0
+        } else {
+            0.0
+        };
+        let foot = match routine {
+            true => 0.0,
+            false if t.simple => 126.0 + narrow,
+            false => 90.0 + narrow,
+        };
         let told = if routine { 92.0 } else { 0.0 };
         let height = (ui.available_height() - foot - told - 50.0).max(120.0);
         if routine {
@@ -512,6 +531,9 @@ impl App {
                 );
             },
         );
+        if routine {
+            return;
+        }
         ui.add_space(6.0);
         section(
             ui,

@@ -854,6 +854,13 @@ mod tests {
         assert!(look.click("Line by Line"), "not among the recent songs");
         look.wait(0.3);
         assert!(look.app.state().app().tab == Tab::Player);
+        // It would begin again from the start when it arrives.
+        for _ in 0..100 {
+            if look.app.state().app().is_playing() {
+                break;
+            }
+            look.wait(0.05);
+        }
         look.run("click:Karaoke;wait:0.1");
         {
             let state = look.app.state();
@@ -870,6 +877,7 @@ mod tests {
         let state = look.app.state();
         let app = state.app();
         assert!(app.tab == Tab::Practice && app.way == Way::Along);
-        assert!((app.position_secs() - 7.0).abs() < 0.2);
+        let at = app.position_secs();
+        assert!((at - 7.0).abs() < 0.2, "at {at}");
     }
 }

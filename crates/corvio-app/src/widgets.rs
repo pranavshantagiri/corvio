@@ -302,7 +302,9 @@ pub fn melody(ui: &mut Ui, m: &Melody, size: Vec2) -> Option<Touch> {
             }
             None => "",
         };
-        let label = format!("{}  {hint}", note_name(p.round() as i32));
+        // The octave it is drawn in, not always the one that was sung.
+        let shown = place(m.pos, p).round() as i32;
+        let label = format!("{}  {hint}", note_name(shown));
         painter.text(
             rect.right_top() + Vec2::new(-14.0, 10.0),
             egui::Align2::RIGHT_TOP,

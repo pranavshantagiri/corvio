@@ -73,6 +73,7 @@ fn num(
             range: (*range.start(), *range.end()),
             step,
             home: *range.start(),
+            from: *range.start(),
         };
         crate::hud::bar(ui, v, &d, Vec2::new(240.0, 22.0));
         ui.label(&shown);

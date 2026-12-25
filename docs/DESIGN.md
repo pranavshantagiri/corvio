@@ -62,7 +62,7 @@ The owner's own players, from screenshots. Ideas are taken; code, images and ski
 
 ## 3. Crovious
 
-The crow is called **Crovious**. He appears on the front page only (since 26 December 2026: on the edge of the covers), with a text box beside him, in the manner of Clippy.
+The crow is called **Crovious**. He appears on the front page only (since 26 December 2026: among the covers), with a text box beside him, in the manner of Clippy.
 
 - First start: `I'm Crovious. Open a song or drop one here.` and a close button.
 - Closing the box closes it for good. Clicking his face opens it again.

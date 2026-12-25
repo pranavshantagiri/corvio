@@ -4,6 +4,26 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 26 December 2026
 
+### What the critic found on the new screens
+
+A subagent looked at 40 pictures and named 12 faults. What changed:
+
+- **Learn:** one large violet key, "Start line 1", in the middle below the waveform, where Karaoke has its microphone. Timing, Tune and Recall are in the bar above the line; everything else is behind "Options". Knobs instead of sliders. The words of a line show at once, before its notes are worked out.
+- **Karaoke:** the round key says "Record" and which voice it replaces. The notes have the whole height, since the line was shown three times.
+- **Recordings** in the Library lists the voices that were kept, by song. It said "Empty" although there were some.
+- **Warm-up:** the note is named in the octave it is drawn in. During the routine nothing else is on offer, and "Notes hit" is in the display.
+- **Crovious** has a place of his own among the covers, another one at each start, and no longer hides their names. He jumps when clicked instead of moving to another cover.
+- **Knobs** always have a lamp lit, and Volume is lit from nothing up to where it stands.
+- **Dusk:** Learn is violet; it was as pink as Stop.
+- **Words:** "Sing it" and "Save subtitles" stand with the text, not among the pages. Review is there once and tells how many are due.
+- At 820 wide the filters no longer cover the Library, and nothing is cut off in Warm-up and Learn.
+
+**Not changed:** the large Learn key in Player stays beside the one in the top bar, because it was asked for.
+
+**Checked:** pictures of all screens in Black and Dusk, at 1200 and 820 wide; app tests.
+
+**Left:** at 820 wide the last lyric line in Player is cut in half.
+
 ### Tests of the app are ready sooner
 
 **What:** while developing, the interface is compiled with less optimisation and only line numbers for debugging. The core keeps the full level, since sound needs it.

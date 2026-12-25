@@ -525,8 +525,17 @@ impl App {
         }
     }
 
+    pub(super) fn singer_tip(&self) -> &'static str {
+        if self.song.as_ref().is_some_and(|s| s.centre > 0.9) {
+            "Turning the singer off also removes some instruments in this song"
+        } else {
+            "Turning the singer off leaves a faint echo"
+        }
+    }
+
     pub(super) fn sound_block(&mut self, ui: &mut egui::Ui) {
         let quiet_ok = self.song.as_ref().is_some_and(|s| s.karaoke_ok);
+        let tip = self.singer_tip();
         let mut singer = self.vocal == VocalMode::Original;
         let fits = self.key_for_voice().filter(|b| *b != self.pitch);
         let mut fit = false;
@@ -534,7 +543,11 @@ impl App {
             ui,
             "Sound",
             |ui| {
-                ui.add_enabled_ui(quiet_ok, |ui| ui.switch(&mut singer, "Singer"));
+                ui.add_enabled_ui(quiet_ok, |ui| {
+                    ui.switch(&mut singer, "Singer")
+                        .on_hover_text(tip)
+                        .on_disabled_hover_text("Mono recording: the singer can't be separated")
+                });
                 if let Some(best) = fits {
                     let k = ui.key(format!("Fits {}", key_text(best)));
                     fit = k.on_hover_text("The key that suits your range").clicked();
@@ -575,6 +588,7 @@ impl App {
                 name: "Speed",
                 shown: &shown,
                 range: (50.0, 125.0),
+                from: 100.0,
                 step: 5.0,
                 home: 100.0,
             };
@@ -587,6 +601,7 @@ impl App {
                 name: "Key",
                 shown: &shown,
                 range: (-6.0, 6.0),
+                from: 0.0,
                 step: 1.0,
                 home: 0.0,
             };
@@ -604,6 +619,7 @@ impl App {
             name: "Volume",
             shown: &shown,
             range: (0.0, 150.0),
+            from: 0.0,
             step: 5.0,
             home: 100.0,
         };

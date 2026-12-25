@@ -463,6 +463,20 @@ impl Store {
 
     /// Voices of a song that were taken away, the last first, and how many
     /// seconds ago.
+    /// The names of all voices kept, by song.
+    pub fn voice_names(&self) -> Result<std::collections::HashMap<SongId, Vec<String>>> {
+        let mut ask = self.conn.prepare(
+            "SELECT song_id, name FROM voices
+             WHERE gone_at IS NULL AND song_id IS NOT NULL ORDER BY song_id, place",
+        )?;
+        let mut all = std::collections::HashMap::<_, Vec<String>>::new();
+        let mut rows = ask.query([])?;
+        while let Some(r) = rows.next()? {
+            all.entry(r.get(0)?).or_default().push(r.get(1)?);
+        }
+        Ok(all)
+    }
+
     pub fn removed_voices(&self, id: SongId) -> Result<Vec<(Kept, i64)>> {
         let mut ask = self.conn.prepare(
             "SELECT file, start, stop, speed, pitch, shift, delay, part, name, volume, mute,

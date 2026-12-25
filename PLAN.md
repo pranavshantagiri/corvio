@@ -146,7 +146,7 @@ Asked for on 26 December 2026 after trying the build. An 80s hi-fi console with 
 ### 6b.2 Library as the front page
 - [x] A wall of covers in different sizes, in sections, with a colour for each artist
 - [x] Filters at the right
-- [x] Crovious sits on the covers and hops
+- [x] Crovious has a place among the covers
 ### 6b.3 Player
 - [x] A deck: a record to turn by hand, display, equaliser, cue points and loop with names, tempo, key and volume in reach
 - [x] A Learn button at the bottom right in a contrasting colour
@@ -158,7 +158,7 @@ Asked for on 26 December 2026 after trying the build. An 80s hi-fi console with 
 - [x] Warm-up: larger controls; a guided routine and links to trusted voice material at the right
 - [x] Settings: theme cards, knobs and switches
 ### 6b.6 Check
-- [ ] A critic looks at every screen; pictures at 1200 and 820 wide, in Black and Dusk
+- [x] A critic looks at every screen; pictures at 1200 and 820 wide, in Black and Dusk
 - [x] Opening a second copy brings the first one forward
 
 ## Phase 7: Band (design 8, R9)

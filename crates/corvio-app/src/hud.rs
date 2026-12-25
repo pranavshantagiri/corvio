@@ -143,6 +143,8 @@ pub struct Dial<'a> {
     pub step: f64,
     /// Where a double-click puts it.
     pub home: f64,
+    /// Where its row of lamps begins.
+    pub from: f64,
 }
 
 /// A knob in a ring of lamps. `size` is its width.
@@ -158,12 +160,12 @@ pub fn knob(ui: &mut Ui, v: &mut f64, d: &Dial, size: f32) -> Response {
     let c = rect.center_top() + vec2(0.0, size * 0.5 + 1.0);
     let part = |v: f64| ((v - d.range.0) / (d.range.1 - d.range.0)) as f32;
     let angle = |f: f32| (0.375 + 0.75 * f) * TAU;
-    let (now, home) = (part(*v), part(d.home));
+    let (now, from) = (part(*v), part(d.from));
     const LAMPS: usize = 21;
     for k in 0..LAMPS {
         let f = k as f32 / (LAMPS - 1) as f32;
-        // Lit from where it rests to where it is.
-        let (a, b) = (now.min(home) - 0.01, now.max(home) + 0.01);
+        // There is always one lit, or it would look switched off.
+        let (a, b) = (now.min(from) - 0.026, now.max(from) + 0.026);
         let lit = f >= a && f <= b;
         let dir = Vec2::angled(angle(f));
         let ink = if lit {

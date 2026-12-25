@@ -170,6 +170,19 @@ impl App {
             return;
         }
         let t = th();
+        let any = self.has_dub();
+        ui.horizontal(|ui| {
+            let k = Key::new("Sing it").min_size(Vec2::new(80.0, 28.0));
+            if ui.add_enabled(any, k.fill(t.you)).clicked() {
+                self.sing_dub(true);
+                self.go_way(Way::Along);
+            }
+            let k = Key::new("Save subtitles").min_size(Vec2::new(0.0, 28.0));
+            if ui.add_enabled(any, k).clicked() {
+                self.save_subtitles();
+            }
+        });
+        ui.add_space(6.0);
         let lang = self.language();
         self.read_counts(lang);
         let counts = self.dub.counts.clone();
@@ -316,21 +329,14 @@ impl App {
             if self.song.is_none() && matches!(this, Page::Dub | Page::Lyrics) {
                 continue;
             }
+            let due = self.due_cards.len();
+            let name = match this {
+                Page::Review if due > 0 => format!("Review {due}"),
+                _ => name.to_string(),
+            };
             if ui.add(Key::new(name).on(page == this)).clicked() {
                 self.words_page = this;
             }
-        }
-        if page != Page::Dub {
-            return;
-        }
-        ui.add_space(10.0);
-        let any = self.has_dub();
-        if ui.add_enabled(any, Key::new("Save subtitles")).clicked() {
-            self.save_subtitles();
-        }
-        if ui.add_enabled(any, Key::new("Sing it")).clicked() {
-            self.sing_dub(true);
-            self.go_way(Way::Along);
         }
     }
 

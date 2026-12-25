@@ -474,10 +474,11 @@ mod tests {
     #[test]
     fn crovious_stands_out() {
         for (name, t) in BUILT_IN {
-            // He sits on the covers, with the panel behind him.
+            // His place among the covers.
             let back = match t.picture {
                 // The sky at the upper right of the picture.
                 Picture::EndCredits => c(0x8CA8B3),
+                _ if t.simple => t.key,
                 _ => t.panel,
             };
             let (a, b) = (brightness(t.crow), brightness(back));

@@ -89,6 +89,8 @@ enum What {
     Open,
     Demo,
     Folder,
+    /// Where Crovious lives.
+    Perch,
 }
 
 #[derive(Clone)]
@@ -106,15 +108,11 @@ pub(super) struct Wall {
     pub(super) kinds: Kinds,
     tiles: Vec<Tile>,
     /// What the tiles were laid out for.
-    made_for: Option<(usize, u64, Color32)>,
+    made_for: Option<(usize, u64, Color32, [bool; 2])>,
     /// Goes up when the songs change.
     pub(super) edition: u64,
-    /// The tile Crovious sits on, how often he has moved, where he was last
-    /// seen, and what he left when.
-    perch: Option<usize>,
-    hops: usize,
-    seat: Option<Rect>,
-    left: Option<(egui::Pos2, f64)>,
+    /// When Crovious last jumped.
+    jumped: Option<f64>,
 }
 
 fn hash(s: &str) -> u32 {
@@ -195,7 +193,8 @@ impl App {
     /// The tiles, laid out once for each width and choice of songs.
     fn lay_out(&mut self, columns: usize) {
         let w = &self.shelf.wall;
-        let key = (columns, w.edition, th().key);
+        let him = [self.set.crovious, self.set.crovious_box];
+        let key = (columns, w.edition, th().key, him);
         if w.made_for == Some(key) {
             return;
         }
@@ -268,8 +267,29 @@ impl App {
                 (What::Demo, t.you, (2, 1)),
             ];
         }
-        let sizes: Vec<_> = list.iter().map(|l| l.2).collect();
-        let places = pack(&sizes, columns);
+        let mut sizes: Vec<_> = list.iter().map(|l| l.2).collect();
+        let mut places = pack(&sizes, columns);
+        if him[0] {
+            // Elsewhere each time Corvio starts, but always near the top, and
+            // where there is room for what he says.
+            let wide = match him[1] {
+                true if columns >= 5 => 3,
+                true => 2,
+                false => 1,
+            };
+            let near = sizes.len().min(7) + 1;
+            let first = self.talk.start();
+            for k in 0..near {
+                let at = (first + k) % near;
+                sizes.insert(at, (wide, 1));
+                places = pack(&sizes, columns);
+                if places[at][2] >= wide || k + 1 == near {
+                    list.insert(at, (What::Perch, th().key, (wide, 1)));
+                    break;
+                }
+                sizes.remove(at);
+            }
+        }
         let tiles = list.into_iter().zip(places);
         let tiles = tiles.map(|((what, color, _), at)| Tile { what, color, at });
         self.shelf.wall.tiles = tiles.collect();
@@ -308,13 +328,13 @@ impl App {
                     if !ui.is_rect_visible(r) {
                         continue;
                     }
+                    if matches!(t.what, What::Perch) {
+                        self.crovious(ui, r);
+                        continue;
+                    }
                     if let Some(k) = self.tile(ui, i, r, t) {
                         did = Some((i, k));
                     }
-                }
-                if self.set.crovious {
-                    let seats: Vec<Rect> = tiles.iter().map(place).collect();
-                    self.crovious(ui, &seats, room);
                 }
             });
         let what = did.map(|(i, k)| (tiles[i].what.clone(), k));
@@ -334,6 +354,7 @@ impl App {
                 }
             }
             Some((What::Folder, _)) => self.add_folder(),
+            Some((What::Perch, _)) => {}
             Some((What::Song(i), _)) => {
                 let p = PathBuf::from(&self.library[i].path);
                 if !p.exists() {
@@ -399,6 +420,7 @@ impl App {
             What::Open => ("Open file".into(), String::new(), None),
             What::Demo => ("Demo song".into(), String::new(), None),
             What::Folder => ("Add folder".into(), String::new(), None),
+            What::Perch => return None,
         };
         if !head {
             let kind = egui::WidgetType::Button;
@@ -516,97 +538,72 @@ impl App {
         did.or(resp.clicked().then_some(false))
     }
 
-    /// He sits on the edge of a cover, and hops to another when clicked or
-    /// when his own goes out of sight.
-    fn crovious(&mut self, ui: &mut egui::Ui, tiles: &[Rect], view: Rect) {
-        let tall = if th().simple { 128.0 } else { 104.0 };
-        let size = crate::mascot::size(tall);
+    /// He stands at the right of a place of his own among the covers, and
+    /// jumps when clicked.
+    fn crovious(&mut self, ui: &mut egui::Ui, place: Rect) {
+        let t = th();
         let now = ui.input(|i| i.time);
-        let above = |r: &Rect| {
-            let at = pos2(r.center().x - size.x * 0.5, r.top() - tall + 1.0);
-            Rect::from_min_size(at, size)
-        };
-        // Where all of him is in sight, with room for what he says.
-        let seen = |s: &Rect| s.top() > view.top() + 4.0 && s.bottom() < view.bottom() - 30.0;
-        let good = tiles.iter().map(above).enumerate();
-        let good: Vec<(usize, Rect)> = good.filter(|s| seen(&s.1)).collect();
-        let roomy = |s: &&(usize, Rect)| s.1.left() > view.left() + 340.0;
-        let best: Vec<_> = good.iter().filter(roomy).copied().collect();
-        let all = if best.is_empty() { good.clone() } else { best };
-        // With nothing to sit on, the floor will do.
-        let floor = Rect::from_min_size(view.right_bottom() - size - vec2(24.0, 0.0), size);
-        let start = self.talk.start();
-        let w = &mut self.shelf.wall;
-        let choose = |n: usize| {
-            let k = (start + n * 7) % all.len().max(1);
-            all.get(k).map(|s| s.0)
-        };
-        let place = |k: Option<usize>| {
-            let own = good.iter().find(|s| Some(s.0) == k);
-            own.map_or(floor, |s| s.1)
-        };
-        // His own tile may have gone out of sight, or come back into it.
-        if !good.iter().any(|s| Some(s.0) == w.perch) && (w.perch.is_some() || !all.is_empty()) {
-            if let Some(old) = w.seat {
-                w.left = Some((old.min, now));
-            }
-            w.perch = choose(w.hops);
+        if t.simple {
+            // He is as dark as the panel there.
+            ui.painter().rect_filled(place, t.corner, t.key);
         }
-        let seat = place(w.perch);
-        w.seat = Some(seat);
-        // A hop: along, and up and down again.
+        let tall = (place.height() - 8.0).min(132.0);
+        let size = crate::mascot::size(tall);
+        let shelf = place.with_min_y(place.bottom() - 4.0);
+        ui.painter().rect_filled(shelf, 1.0, shade(t.key, 0.12));
+        let at = pos2(place.right() - size.x - 10.0, shelf.top() - size.y + 1.0);
+        let seat = Rect::from_min_size(at, size);
         let mut at = seat;
-        if let Some((from, since)) = w.left {
-            let f = ((now - since) / 0.45) as f32;
+        if let Some(since) = self.shelf.wall.jumped {
+            let f = ((now - since) / 0.35) as f32;
             if f < 1.0 {
-                let ease = f * f * (3.0 - 2.0 * f);
-                let up = vec2(0.0, -70.0 * (f * std::f32::consts::PI).sin());
-                at = Rect::from_min_size(from + (seat.min - from) * ease + up, size);
+                let up = (f * std::f32::consts::PI).sin() * -16.0;
+                at = seat.translate(vec2(0.0, up));
                 ui.ctx().request_repaint();
             } else {
-                w.left = None;
+                self.shelf.wall.jumped = None;
             }
         }
-        let r = ui.interact(at, ui.id().with("crovious"), egui::Sense::click());
+        let r = ui.interact(seat, ui.id().with("crovious"), egui::Sense::click());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Crovious"));
         if r.clicked() {
             if self.set.crovious_box {
                 self.talk.poke();
-                w.hops += 1;
-                w.perch = choose(w.hops);
-                w.left = Some((at.min, now));
             }
+            self.shelf.wall.jumped = Some(now);
             self.set.crovious_box = true;
         }
         if self.crow.is_none() {
-            self.crow = crate::mascot::load(ui.ctx(), th());
+            self.crow = crate::mascot::load(ui.ctx(), t);
         }
         if let Some(crow) = &self.crow {
             crate::mascot::sit(ui, at, crow);
         }
-        if self.set.crovious_box && self.shelf.wall.left.is_none() {
-            self.bubble(ui, seat, view);
+        if self.set.crovious_box && place.width() > size.x + 110.0 {
+            self.bubble(ui, seat, place);
         }
     }
 
     /// What he says, with the tail of the box at his beak.
     fn bubble(&mut self, ui: &mut egui::Ui, seat: Rect, view: Rect) {
         let text = self.talk.line();
-        let font = FontId::proportional(14.0);
-        let room = (seat.left() - view.left() - 30.0).clamp(160.0, 330.0);
+        let small = seat.left() - view.left() < 200.0;
+        let font = FontId::proportional(if small { 12.5 } else { 14.0 });
+        let room = (seat.left() - view.left() - 12.0).min(330.0);
         let g = ui
             .painter()
             .layout(text.into(), font, th().text, room - 58.0);
         let size = g.size() + vec2(58.0, 22.0);
         let mid = crate::mascot::beak(seat);
         let right = seat.left() - 8.0;
-        let rect = Rect::from_min_size(pos2(right - size.x, mid - size.y * 0.5), size);
+        let top = (mid - size.y * 0.5).max(view.top());
+        let rect = Rect::from_min_size(pos2(right - size.x, top), size);
         let p = ui.painter();
         let line = Stroke::new(1.0, shade(th().key, 0.2));
         let inside = egui::StrokeKind::Inside;
         p.rect_filled(rect.translate(vec2(0.0, 3.0)), th().corner, th().edge);
         p.rect(rect, th().corner, th().well, line, inside);
-        let tail = |x: f32, y: f32| rect.right_center() + vec2(x, y);
+        let tail = |x: f32, y: f32| pos2(rect.right() + x, mid + y);
         p.add(egui::Shape::convex_polygon(
             vec![tail(-1.5, -7.0), tail(9.0, 0.0), tail(-1.5, 7.0)],
             th().well,

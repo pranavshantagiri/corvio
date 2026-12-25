@@ -182,7 +182,22 @@ impl App {
             }
         });
 
-        let right = rect.with_min_x(mid.right() + 12.0);
+        // What it does, and to what.
+        let at = mid.right_center() + vec2(12.0, 0.0);
+        let name = if singing { "Stop" } else { "Record" };
+        let what = self.voices.get().filter(|_| !singing);
+        let up = if what.is_some() { 9.0 } else { 0.0 };
+        let p = ui.painter();
+        let font = FontId::proportional(17.0);
+        p.text(at - vec2(0.0, up), Align2::LEFT_CENTER, name, font, t.lit);
+        if let Some(f) = what {
+            let font = FontId::proportional(13.0);
+            let mut job = egui::text::LayoutJob::simple_singleline(f.name.clone(), font, t.weak);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(100.0);
+            let g = p.layout_job(job);
+            p.galley(at + vec2(0.0, 2.0), g, t.weak);
+        }
+        let right = rect.with_min_x(mid.right() + 124.0);
         let mut r = ui.new_child(part(right, egui::Layout::right_to_left(Align::Center)));
         r.spacing_mut().item_spacing.x = 8.0;
         let on = self.checking.is_some();
@@ -212,13 +227,7 @@ impl App {
                     hud::glow(r.painter(), at.center(), c, &n, 22.0, t.you);
                 }
             }
-            None => {
-                if let Some(f) = self.voices.get() {
-                    // What the next recording is for.
-                    r.add(egui::Label::new(RichText::new(&f.name).weak()).truncate())
-                        .on_hover_text("Record replaces this from here on");
-                }
-            }
+            None => {}
         }
     }
 

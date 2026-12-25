@@ -293,7 +293,6 @@ pub struct App {
     devices_set: (String, String),
     crow: Option<egui::TextureHandle>,
     /// Simple themes put some controls away; this brings them out.
-    extras: bool,
     /// The picture behind the window, and where it came from.
     picture: Option<egui::TextureHandle>,
     picture_from: (crate::theme::Picture, String),
@@ -591,7 +590,6 @@ impl App {
             devices_rx: None,
             devices_set: Default::default(),
             crow: None,
-            extras: false,
             picture: None,
             picture_from: (crate::theme::Picture::None, String::new()),
             picture_rx: None,
@@ -1847,7 +1845,7 @@ impl App {
             }
             Tab::Words => {
                 let page = self.words_shown();
-                if matches!(page, vocabulary::Page::Lyrics | vocabulary::Page::Dub) {
+                if page == vocabulary::Page::Lyrics {
                     self.side_panel(ctx);
                 }
                 egui::CentralPanel::default()
@@ -2767,6 +2765,8 @@ impl App {
         }
         let (tx, rx) = channel();
         let mut words = self.map.unit(a, b);
+        // The words can be shown at once; their notes take a moment.
+        let known = words.clone();
         let (guide, sr) = (song.guide.clone(), song.sample_rate);
         std::thread::spawn(move || {
             coach::add_notes(&mut words, &guide, sr);
@@ -2777,7 +2777,7 @@ impl App {
             start,
             end,
             text: text.clone(),
-            words: Vec::new(),
+            words: known,
             rx: Some(rx),
         };
     }

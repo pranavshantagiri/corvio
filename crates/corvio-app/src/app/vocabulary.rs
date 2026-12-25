@@ -25,16 +25,10 @@ impl App {
     }
 
     pub(super) fn starter_view(&mut self, ui: &mut egui::Ui) {
-        let t = th();
         let have = std::mem::take(&mut self.card_fronts);
         let new: Vec<_> = all().filter(|w| !have.contains(w.1)).collect();
         let mut add = Vec::new();
         ui.horizontal(|ui| {
-            let due = self.due_cards.len();
-            let k = Key::new(format!("Review {due}"));
-            if ui.add_enabled(due > 0, k.fill(t.song)).clicked() {
-                self.words_page = Page::Review;
-            }
             if ui
                 .add_enabled(!new.is_empty(), Key::new("Add all"))
                 .clicked()
@@ -195,7 +189,7 @@ mod tests {
         assert!(look.shows("Vibrato"), "without a song the words are shown");
         look.run("click:Add all;wait:0.1");
         assert!(look.shows(&format!("{n} of {n} added")));
-        look.run("click:Review;wait:0.1");
+        look.run(&format!("click:Review {n};wait:0.1"));
         assert!(look.shows("Show answer"));
         assert_eq!(look.app.state().app().due_cards.len(), n);
     }

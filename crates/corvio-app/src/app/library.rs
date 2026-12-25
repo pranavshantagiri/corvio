@@ -350,10 +350,17 @@ impl App {
     fn search_box(&mut self, ui: &mut egui::Ui) {
         let play;
         {
+            let room = ui.available_width();
+            let tight = room < 230.0;
+            let wide = if tight {
+                (room - 6.0).max(56.0)
+            } else {
+                (room - 130.0).min(260.0)
+            };
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.search)
                     .hint_text("Search")
-                    .desired_width((ui.available_width() - 130.0).clamp(90.0, 260.0)),
+                    .desired_width(wide),
             );
             if std::mem::take(&mut self.focus_search) {
                 r.request_focus();
@@ -368,7 +375,9 @@ impl App {
                 _ if n == all => count(n, "track"),
                 _ => format!("{n} of {all} tracks"),
             };
-            ui.label(RichText::new(count).small().weak());
+            if !tight {
+                ui.label(RichText::new(count).small().weak());
+            }
         }
         if play && !self.found.is_empty() {
             let found = self.found.clone();

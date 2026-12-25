@@ -185,14 +185,14 @@ impl App {
         let g = ui.painter().layout_job(job);
         let at = egui::pos2(
             rect.center().x,
-            rect.top() + rect.height() * 0.3 - g.size().y * 0.5,
+            rect.top() + rect.height() * 0.27 - g.size().y * 0.5,
         );
         ui.painter().galley(at, g, t.text);
         if next.is_none() {
             return;
         }
         let mut low = rect.shrink(16.0);
-        low.min.y = rect.top() + rect.height() * 0.58;
+        low.min.y = rect.top() + rect.height() * 0.50;
         let mut ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(low)
