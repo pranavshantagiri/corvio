@@ -20,6 +20,18 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 **Checked:** pictures in Black and Dusk, app tests.
 
+### Warm-up: a routine to follow
+
+**What:** at the right, eight exercises of about six minutes together. "Start routine" goes through them; a click on one starts there. It shows what to sing on and how, counts breaths with lamps, plays the notes and draws them with your voice. "Read more" links to seven pages of voice clinics and music schools. The buttons are larger.
+
+**Why:** Phase 6b.5.
+
+**How:** the exercises are in `practice/routine.rs`, their sources in docs/DESIGN.md, section 10. They begin a little above the lowest note found by "Find range" and never go above the highest. Without a microphone the routine still runs.
+
+**Checked:** tests that the whole takes 5.5 to 6.3 minutes and stays within large and small voices. Pictures of the breath and of the falling notes.
+
+**Not tested:** by a singer or a teacher. By ear.
+
 ### Karaoke is a screen of its own
 
 **What:** the cover, title, time and three knobs (speed, key, volume) stand at the left and the lyrics fill the rest. The line being sung fills word by word, the next ones wait below it, and lamps count down to the next word after a pause. "Notes" swaps the words for the melody, with the lyrics at the right.

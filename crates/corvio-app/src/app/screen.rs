@@ -63,11 +63,20 @@ impl App {
             egui::CentralPanel::default()
                 .frame(bare(6))
                 .show(ctx, |ui| {
-                    let name = if self.way == Way::Learn { "Learn" } else { "Karaoke" };
-                    section(ui, name, |_| {}, |ui| {
-                        self.shelf.covers.take_in(ui.ctx());
-                        self.wall_view(ui)
-                    })
+                    let name = if self.way == Way::Learn {
+                        "Learn"
+                    } else {
+                        "Karaoke"
+                    };
+                    section(
+                        ui,
+                        name,
+                        |_| {},
+                        |ui| {
+                            self.shelf.covers.take_in(ui.ctx());
+                            self.wall_view(ui)
+                        },
+                    )
                 });
             return;
         }
@@ -230,7 +239,7 @@ impl App {
 
     pub(super) fn go_way(&mut self, way: Way) {
         if self.tab == Tab::Warm {
-            self.set_checking(false);
+            self.stop_warm();
         }
         self.tab = Tab::Practice;
         if self.way != way {

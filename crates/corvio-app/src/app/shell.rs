@@ -27,80 +27,82 @@ impl App {
     pub(super) fn top_bar(&mut self, ctx: &egui::Context) {
         let t = th();
         let frame = egui::Frame::new().fill(t.over(t.case));
-        egui::TopBottomPanel::top("top").frame(frame).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.set_height(TALL);
-                ui.spacing_mut().item_spacing.x = 0.0;
-                self.main_menu(ui);
-                hud::divider(ui, TALL);
-                let narrow = ui.available_width() < 760.0;
-                let size = if narrow { 13.0 } else { 14.0 };
-                let tab = |name, icon, on, color, size| hud::Tab {
-                    name,
-                    icon,
-                    on,
-                    color,
-                    size,
-                    tall: TALL,
-                };
-                let sing = |way| self.tab == Tab::Practice && self.way == way;
-                let (along, learn) = (sing(Way::Along), sing(Way::Learn));
-                let mut to = None;
-                for (this, name) in [(Tab::Library, "Library"), (Tab::Player, "Player")] {
-                    let on = self.tab == this;
-                    if hud::tab(ui, &tab(name, None, on, None, size)).clicked() {
-                        to = Some((this, None));
-                    }
+        egui::TopBottomPanel::top("top")
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_height(TALL);
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    self.main_menu(ui);
                     hud::divider(ui, TALL);
-                }
-                let mic = Some(Icon::Mic);
-                let k = tab("Karaoke", mic, along, Some(t.you), size + 1.0);
-                if hud::tab(ui, &k).clicked() {
-                    to = Some((Tab::Practice, Some(Way::Along)));
-                }
-                hud::divider(ui, TALL);
-                let k = tab("Learn", None, learn, Some(learn_colour()), size + 3.0);
-                if hud::tab(ui, &k).clicked() {
-                    to = Some((Tab::Practice, Some(Way::Learn)));
-                }
-                hud::divider(ui, TALL);
-                for (this, name) in [(Tab::Warm, "Warm-up"), (Tab::Words, "Words")] {
-                    let on = self.tab == this;
-                    if hud::tab(ui, &tab(name, None, on, None, size)).clicked() {
-                        to = Some((this, None));
-                    }
-                    hud::divider(ui, TALL);
-                }
-                match to {
-                    Some((_, Some(way))) => self.go_way(way),
-                    Some((tab, None)) => self.go_to(tab),
-                    None => {}
-                }
-                if self.playing.opening()
-                    || self.lyrics_rx.is_some()
-                    || self.search_rx.is_some()
-                    || self.dict_rx.is_some()
-                {
-                    ui.add_space(10.0);
-                    ui.spinner();
-                }
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    let on = self.tab == Tab::Settings;
-                    let gear = tab("", Some(Icon::Gear), on, None, 16.0);
-                    if named(hud::tab(ui, &gear), "Settings").clicked() {
-                        self.go_to(Tab::Settings);
-                    }
-                    let busy = self.singing.is_some() || self.practice.is_some();
-                    ui.add_enabled_ui(self.song.is_some() && !busy, |ui| {
-                        let small = tab("", Some(Icon::Small), false, None, 16.0);
-                        if named(hud::tab(ui, &small), "Small bar").clicked() {
-                            self.show_mini(true);
+                    let narrow = ui.available_width() < 760.0;
+                    let size = if narrow { 13.0 } else { 14.0 };
+                    let tab = |name, icon, on, color, size| hud::Tab {
+                        name,
+                        icon,
+                        on,
+                        color,
+                        size,
+                        tall: TALL,
+                    };
+                    let sing = |way| self.tab == Tab::Practice && self.way == way;
+                    let (along, learn) = (sing(Way::Along), sing(Way::Learn));
+                    let mut to = None;
+                    for (this, name) in [(Tab::Library, "Library"), (Tab::Player, "Player")] {
+                        let on = self.tab == this;
+                        if hud::tab(ui, &tab(name, None, on, None, size)).clicked() {
+                            to = Some((this, None));
                         }
+                        hud::divider(ui, TALL);
+                    }
+                    let mic = Some(Icon::Mic);
+                    let k = tab("Karaoke", mic, along, Some(t.you), size + 1.0);
+                    if hud::tab(ui, &k).clicked() {
+                        to = Some((Tab::Practice, Some(Way::Along)));
+                    }
+                    hud::divider(ui, TALL);
+                    let k = tab("Learn", None, learn, Some(learn_colour()), size + 3.0);
+                    if hud::tab(ui, &k).clicked() {
+                        to = Some((Tab::Practice, Some(Way::Learn)));
+                    }
+                    hud::divider(ui, TALL);
+                    for (this, name) in [(Tab::Warm, "Warm-up"), (Tab::Words, "Words")] {
+                        let on = self.tab == this;
+                        if hud::tab(ui, &tab(name, None, on, None, size)).clicked() {
+                            to = Some((this, None));
+                        }
+                        hud::divider(ui, TALL);
+                    }
+                    match to {
+                        Some((_, Some(way))) => self.go_way(way),
+                        Some((tab, None)) => self.go_to(tab),
+                        None => {}
+                    }
+                    if self.playing.opening()
+                        || self.lyrics_rx.is_some()
+                        || self.search_rx.is_some()
+                        || self.dict_rx.is_some()
+                    {
+                        ui.add_space(10.0);
+                        ui.spinner();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        let on = self.tab == Tab::Settings;
+                        let gear = tab("", Some(Icon::Gear), on, None, 16.0);
+                        if named(hud::tab(ui, &gear), "Settings").clicked() {
+                            self.go_to(Tab::Settings);
+                        }
+                        let busy = self.singing.is_some() || self.practice.is_some();
+                        ui.add_enabled_ui(self.song.is_some() && !busy, |ui| {
+                            let small = tab("", Some(Icon::Small), false, None, 16.0);
+                            if named(hud::tab(ui, &small), "Small bar").clicked() {
+                                self.show_mini(true);
+                            }
+                        });
+                        self.back_key(ui);
                     });
-                    self.back_key(ui);
                 });
             });
-        });
     }
 
     /// Back to the singing that was left, and on with it.
@@ -157,7 +159,7 @@ impl App {
         }
         self.leave_here();
         if self.tab == Tab::Warm {
-            self.set_checking(false);
+            self.stop_warm();
         }
         self.tab = tab;
         self.stop_singing();
@@ -252,10 +254,8 @@ impl App {
                 let p = ui.painter().with_clip_rect(rest);
                 let small = |text: &str, size: f32, ink| {
                     let font = egui::FontId::proportional(size);
-                    let mut job =
-                        egui::text::LayoutJob::simple_singleline(text.into(), font, ink);
-                    job.wrap =
-                        egui::text::TextWrapping::truncate_at_width(rest.width() - 60.0);
+                    let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, ink);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(rest.width() - 60.0);
                     p.layout_job(job)
                 };
                 let at = rest.left_top() + vec2(8.0, 6.0);

@@ -244,3 +244,19 @@ What the first users said on 26 December 2026: the front page is dull, Player ha
 Leaving a screen loses nothing: one button goes back to the same second. The window can shrink to a bar 46 high.
 
 Ideas came from the foobar2000 skin Eole and from Winamp; no files or pictures were taken from either.
+
+### The warm-up routine
+
+Eight exercises in about six minutes: breath, hum, lip trill, siren, five notes down, wide steps, long notes, cool-down. The code is `practice/routine.rs`. A small study with nine singers found [5 or 10 minutes enough](https://news.med.miami.edu/miller-school-researchers-study-ideal-vocal-warm-up-time-for-singers/), with nothing gained by 15.
+
+| Exercise | From |
+|---|---|
+| Breath, five notes down, wide steps, long notes | [Monroe Community College](https://courses.lumenlearning.com/atd-monroecc-voiceclass/chapter/basics-of-singing-2-warmups-and-practice-technique/) (CC BY 4.0) |
+| Hum | [Cambridge University Hospitals](https://cuh.nhs.uk/patient-information/humming-exercises), [NHS Fife](https://www.nhsfife.org/media/35667/voice-warm-up-exercises-written.pdf) |
+| Lip trill | [Hull University Teaching Hospitals](https://www.hey.nhs.uk/patient-leaflet/lip-trills/) |
+| Siren | [NHS Fife](https://www.nhsfife.org/media/35667/voice-warm-up-exercises-written.pdf) |
+| Cool-down | [St. Olaf College](https://wp.stolaf.edu/musician-health/warming-up-the-voice/) |
+
+The tempo, the starting note and how far each exercise climbs are Corvio's own choice: no source gives a complete timed routine. The hospital pages are written for patients, so they are linked as reading; they do not endorse this routine. A singing teacher has not checked it yet.
+
+Nothing goes above the highest note of the singer's range, and rounds that would are left out.
