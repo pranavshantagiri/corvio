@@ -23,6 +23,7 @@ pub enum Act {
     PreviousSong,
     BigLyrics,
     ToListen,
+    Record,
     ToKaraoke,
     ToLearn,
     Find,
@@ -30,8 +31,9 @@ pub enum Act {
 }
 
 /// What it does, its name in the settings file, its name on screen, its key.
-pub const ACTS: [(Act, &str, &str, &str); 23] = [
-    (Act::Play, "play", "Play, pause, record", "Space"),
+pub const ACTS: [(Act, &str, &str, &str); 24] = [
+    (Act::Play, "play", "Play, pause, stop", "Space"),
+    (Act::Record, "record", "Record in Karaoke", "R"),
     (Act::Back, "back", "Move back", "Left"),
     (Act::Forward, "forward", "Move forward", "Right"),
     (Act::LineUp, "line_up", "Previous line", "Up"),
@@ -49,7 +51,7 @@ pub const ACTS: [(Act, &str, &str, &str); 23] = [
     (Act::NextSong, "next_song", "Next song", "N"),
     (Act::PreviousSong, "previous_song", "Previous song", "B"),
     (Act::BigLyrics, "big_lyrics", "Full screen lyrics", "F11"),
-    (Act::ToListen, "listen", "Listen", "F1"),
+    (Act::ToListen, "listen", "Player", "F1"),
     (Act::ToKaraoke, "karaoke", "Karaoke", "F2"),
     (Act::ToLearn, "to_learn", "Learn", "F3"),
     (Act::Find, "find", "Search library", "Ctrl+F"),

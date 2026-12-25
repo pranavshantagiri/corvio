@@ -4,6 +4,7 @@
 mod app;
 mod controls;
 mod fonts;
+mod hud;
 #[cfg(windows)]
 mod install;
 mod keys;

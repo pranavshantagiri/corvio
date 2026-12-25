@@ -4,9 +4,8 @@ The mascot is a crow whose eye is a vinyl record. Crows are good mimics, and thi
 
 ## In the app
 
-His name is Crovious. He sits still on the edge of a panel on the start screen and says something in his text box; clicking him gets another line. His lines are in `mascot.rs`. Settings > Start removes him or his box. His shapes and joints are in `art/crovious`. Moving him is put off; the table below is the plan for that, and was built once in the first alpha.
+His name is Crovious. He sits on the edge of a cover on the front page, hops to another when clicked and says something in his text box; clicking him gets another line. His lines are in `mascot.rs`. Settings > Start removes him or his box. His shapes and joints are in `art/crovious`. Moving him is put off; the table below is the plan for that, and was built once in the first alpha.
 
-It is drawn in code (`crates/corvio-app/src/mascot.rs`), not from images, so it can react to live audio and stays sharp at any size. View > Crow switches it between animated, still and hidden.
 
 | What is happening | What the crow does |
 |---|---|

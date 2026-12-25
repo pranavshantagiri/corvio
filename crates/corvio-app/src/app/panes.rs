@@ -207,7 +207,10 @@ impl App {
                     Pane::Song => self.small_player(&mut ui),
                     Pane::Lyrics => self.words_view(&mut ui, inside, false),
                     Pane::Queue => self.queue_list(&mut ui),
-                    Pane::Eq => self.eq_body(&mut ui),
+                    Pane::Eq => {
+                        let tall = ui.available_height().clamp(90.0, 260.0);
+                        self.eq_body(&mut ui, tall)
+                    },
                 }
                 self.pane_grip(&mut ui, i, all);
             }
@@ -360,7 +363,7 @@ impl App {
                 }
             });
         });
-        self.transport_body(ui, true);
+        self.transport_body(ui);
     }
 }
 

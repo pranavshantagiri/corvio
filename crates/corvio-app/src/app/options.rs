@@ -350,7 +350,6 @@ impl App {
                 if s.crovious {
                     yes(ui, "Crovious's text box", &mut s.crovious_box);
                 }
-                yes(ui, "Start in the library", &mut s.start_library);
                 yes(ui, "Open the last song", &mut s.reopen);
             }
             "Playback" => {

@@ -75,7 +75,7 @@ crates/corvio-core   (library, no UI)
   library.rs folder scan and search
   store.rs SQLite
 crates/corvio-app    (egui desktop UI)
-  app.rs, app/sing.rs (the Sing screen), practice.rs (bridges the session to the engine, mic and VAD), widgets.rs, mascot.rs (the crow)
+  app.rs, app/wall.rs (the front page), app/sing.rs (Karaoke and Learn), practice.rs (bridges the session to the engine, mic and VAD), widgets.rs, mascot.rs (the crow)
 ```
 
 Real-time rules on the audio thread: no locks, no allocation, no frees. A

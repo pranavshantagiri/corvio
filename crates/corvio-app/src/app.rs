@@ -40,7 +40,9 @@ use crate::theme::{self, th, Theme};
 use crate::widgets::{self, fmt_time};
 
 mod by_hand;
+mod deck;
 mod dub;
+mod along;
 mod keep;
 mod library;
 mod options;
@@ -48,8 +50,10 @@ pub mod panes;
 mod player;
 mod recall;
 mod screen;
+mod shell;
 mod sing;
 mod voices;
+mod wall;
 mod warm;
 use sing::{Singing, SongMap, Way};
 
@@ -112,13 +116,10 @@ struct Song {
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
-    Start,
     Warm,
     Player,
     Practice,
     Words,
-    Recordings,
-    Review,
     Library,
     Settings,
 }
@@ -236,6 +237,12 @@ pub struct App {
     visual: crate::visual::Visual,
 
     way: Way,
+    /// Where singing or learning was left for another screen.
+    left: Option<shell::Left>,
+    /// The window is a small bar, and the size to go back to.
+    mini: Option<(Vec2, bool)>,
+    /// Words shows what is due for another look.
+    reviewing: bool,
     map: SongMap,
     singing: Option<Singing>,
     voices: voices::Voices,
@@ -496,7 +503,7 @@ impl App {
             pitch: 0,
             vocal: VocalMode::Original,
             loop_line: false,
-            tab: Tab::Start,
+            tab: Tab::Library,
             playing: Playing::new(&cc.egui_ctx),
             by_path: Default::default(),
             eq_open: false,
@@ -540,7 +547,10 @@ impl App {
             scan_rx: None,
             scan: Default::default(),
             before_tap: Lyrics::default(),
-            way: Way::Listen,
+            way: Way::Along,
+            left: None,
+            mini: None,
+            reviewing: false,
             map: SongMap::default(),
             singing: None,
             voices: Default::default(),
@@ -623,9 +633,6 @@ impl App {
             .and_then(|s| s.local_hour())
             .unwrap_or(12);
         app.talk = crate::mascot::Talk::new(seed, first, hour);
-        if app.set.start_library {
-            app.tab = Tab::Library;
-        }
         // Re-load the last dictionary in the background.
         if let Some(path) = app
             .store
@@ -843,7 +850,7 @@ impl App {
         self.start_song_map();
         self.hummed = None;
         self.load_dub();
-        if self.tab == Tab::Start {
+        if self.tab == Tab::Library {
             // It is a recent song now.
             self.refresh_review();
         }
@@ -1461,6 +1468,7 @@ impl App {
         self.due_cards = st.due_cards(now, 200).unwrap_or_default();
         self.card_revealed = false;
         self.library = st.songs().unwrap_or_default();
+        self.shelf.wall.edition += 1;
         self.recent = (0..self.library.len()).collect();
         self.recent
             .sort_by_key(|&i| std::cmp::Reverse(self.library[i].id));
@@ -1603,7 +1611,7 @@ impl App {
             }
             Act::NextSong => return self.playing.press(Press::Next),
             Act::PreviousSong => return self.playing.press(Press::Previous),
-            Act::Play if self.tab == Tab::Start && self.song.is_none() => {
+            Act::Play if self.tab == Tab::Library && self.song.is_none() => {
                 return self.open_song_dialog()
             }
             Act::Play if self.tab == Tab::Practice && self.recalling() => {
@@ -1611,6 +1619,9 @@ impl App {
             }
             Act::Play if self.tab == Tab::Practice => return self.main_action(),
             Act::Play => return self.toggle_play(),
+            Act::Record if self.tab == Tab::Practice && self.way == Way::Along => {
+                return self.record_here()
+            }
             Act::Louder | Act::Quieter => {
                 let by = if act == Act::Louder { 0.05 } else { -0.05 };
                 self.set.volume = (self.set.volume + by).clamp(0.0, 1.5);
@@ -1645,7 +1656,7 @@ impl App {
                 self.apply_loop();
             }
             Act::Learn => self.drill_line(self.selected.unwrap_or(0)),
-            Act::ToListen => self.go_way(Way::Listen),
+            Act::ToListen => self.go_to(Tab::Player),
             Act::ToKaraoke => self.go_way(Way::Along),
             Act::ToLearn => self.go_way(Way::Learn),
             // The recording has its own speed, key and voice.
@@ -1757,7 +1768,7 @@ impl App {
         self.handle_keys(ctx);
         self.apply_look(ctx);
         // The song may only change by itself while someone just listens.
-        let busy = self.way != Way::Listen && self.tab == Tab::Practice
+        let busy = self.tab == Tab::Practice
             || self.practice.is_some()
             || self.singing.is_some()
             || self.hearing_take
@@ -1770,6 +1781,14 @@ impl App {
             || self.not_kept_here().is_some();
         self.playing.hold(busy);
 
+        if self.mini.is_some() {
+            if self.song.is_some() {
+                self.mini_bar(ctx);
+                self.save_settings(ctx);
+                return;
+            }
+            self.show_mini(false);
+        }
         if self.big_lyrics {
             if self.song.is_some() && self.tab == Tab::Player {
                 self.big_screen(ctx);
@@ -1796,17 +1815,12 @@ impl App {
             self.strip(ctx);
         }
         match self.tab {
-            Tab::Start => {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
-                    .show(ctx, |ui| self.start_screen(ui));
-            }
             Tab::Warm => {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
                     .show(ctx, |ui| self.warm_screen(ui));
             }
-            Tab::Player => self.player_screen(ctx),
+            Tab::Player => self.deck_screen(ctx),
             Tab::Practice => {
                 self.sing_screen(ctx);
             }
@@ -1820,10 +1834,16 @@ impl App {
                         let bar = ui.available_rect_before_wrap();
                         section(
                             ui,
-                            if self.dub.open { "Dub" } else { "Lyrics" },
+                            match () {
+                                _ if self.reviewing => "Review",
+                                _ if self.dub.open => "Dub",
+                                _ => "Lyrics",
+                            },
                             |_| {},
                             |ui| {
-                                if self.dub.open {
+                                if self.reviewing {
+                                    self.review_view(ui)
+                                } else if self.dub.open {
                                     self.dub_view(ui)
                                 } else {
                                     self.lyrics_view(ui)
@@ -1833,22 +1853,29 @@ impl App {
                         crate::controls::title_keys(ui, bar, |ui| self.dub_keys(ui));
                     });
             }
-            Tab::Recordings => {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
-                    .show(ctx, |ui| self.recordings_view(ui));
-            }
-            Tab::Review => {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
-                    .show(ctx, |ui| self.review_view(ui));
-            }
             Tab::Settings => {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
                     .show(ctx, |ui| self.settings_view(ui));
             }
             Tab::Library => {
+                if self.shelf.has_rail() {
+                    egui::SidePanel::right("rail")
+                        .exact_width(188.0)
+                        .resizable(false)
+                        .show_separator_line(false)
+                        .frame(
+                            egui::Frame::new()
+                                .fill(th().back())
+                                .inner_margin(egui::Margin {
+                                    left: 0,
+                                    right: 6,
+                                    top: 6,
+                                    bottom: 6,
+                                }),
+                        )
+                        .show(ctx, |ui| section(ui, "Filter", |_| {}, |ui| self.rail(ui)));
+                }
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(th().back()).inner_margin(6))
                     .show(ctx, |ui| {
@@ -1871,7 +1898,7 @@ impl App {
             || self.map.busy()
             || self.lyrics_rx.is_some()
             || self.scan_rx.is_some();
-        let song_shown = matches!(self.tab, Tab::Practice | Tab::Words);
+        let song_shown = matches!(self.tab, Tab::Player | Tab::Practice | Tab::Words);
         let looking = ctx.input(|i| i.focused);
         let falling =
             self.tab == Tab::Practice && self.set.visual == "Bars" && self.visual.settling();
@@ -1899,190 +1926,116 @@ impl App {
 // ---- panels ------------------------------------------------------------------------
 
 impl App {
-    fn top_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.add_space(6.0);
-            egui::menu::bar(ui, |ui| {
-                // egui squeezes menu bars to 2 px of padding. One size and one
-                // gap for menus and tabs, so the row reads as a row.
-                ui.spacing_mut().button_padding = Vec2::new(12.0, 6.0);
-                let simple = th().simple;
-                ui.spacing_mut().item_spacing.x = if simple { 8.0 } else { 2.0 };
-                if !simple {
-                    self.file_menu(ui);
-                    self.lyrics_menu(ui);
-                    ui.add(egui::Separator::default().spacing(17.0));
-                }
-                for (tab, label) in [
-                    (Tab::Start, "Start"),
-                    (Tab::Library, "Library"),
-                    (Tab::Player, "Player"),
-                    (Tab::Practice, "Sing"),
-                    (Tab::Words, "Words"),
-                    (Tab::Recordings, "Recordings"),
-                    (Tab::Review, "Review"),
-                    (Tab::Settings, "Settings"),
-                ] {
-                    if simple && matches!(tab, Tab::Words | Tab::Review) {
-                        continue;
-                    }
-                    if ui.add(Key::new(label).on(self.tab == tab)).clicked() {
-                        self.go_to(tab);
-                    }
-                }
-                if simple {
-                    ui.menu_button("More", |ui| {
-                        self.file_menu(ui);
-                        self.lyrics_menu(ui);
-                        for (tab, label) in [(Tab::Words, "Words"), (Tab::Review, "Review")] {
-                            if ui.button(label).clicked() {
-                                ui.close_menu();
-                                self.go_to(tab);
-                            }
-                        }
-                    });
-                }
-                if self.playing.opening()
-                    || self.lyrics_rx.is_some()
-                    || self.search_rx.is_some()
-                    || self.dict_rx.is_some()
-                {
-                    ui.spinner();
-                }
-            });
-
-            ui.add_space(6.0);
-        });
-    }
-
-    fn go_to(&mut self, tab: Tab) {
-        if self.tab == tab {
-            return;
+    fn file_items(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Open song...").clicked() {
+            ui.close_menu();
+            self.open_song_dialog();
         }
-        if self.tab == Tab::Warm {
-            self.set_checking(false);
+        if ui.button("Load dictionary...").clicked() {
+            ui.close_menu();
+            self.load_dictionary_dialog();
         }
-        self.tab = tab;
-        self.stop_singing();
-        if matches!(tab, Tab::Start | Tab::Review | Tab::Library) {
-            self.refresh_review();
+        if ui.button("Send feedback...").clicked() {
+            ui.close_menu();
+            self.settings_page = options::FEEDBACK_PAGE;
+            self.go_to(Tab::Settings);
         }
     }
 
-    fn file_menu(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("File", |ui| {
-            if ui.button("Open song...").clicked() {
-                ui.close_menu();
-                self.open_song_dialog();
+    fn lyrics_items(&mut self, ui: &mut egui::Ui) {
+        let has_song = self.song.is_some();
+        if ui
+            .add_enabled(has_song, egui::Button::new("Search online..."))
+            .clicked()
+        {
+            ui.close_menu();
+            self.open_lyrics_search();
+        }
+        if ui
+            .add_enabled(has_song, egui::Button::new("Open .lrc / .txt file..."))
+            .clicked()
+        {
+            ui.close_menu();
+            if let Some(p) = rfd::FileDialog::new()
+                .add_filter("Lyrics", &["lrc", "txt"])
+                .pick_file()
+            {
+                match std::fs::read_to_string(&p) {
+                    Ok(t) => self.set_lyrics_text(&t, false),
+                    Err(e) => self.status = format!("Could not read lyrics: {e}"),
+                }
             }
-            if ui.button("Load dictionary...").clicked() {
-                ui.close_menu();
-                self.load_dictionary_dialog();
+        }
+        if ui
+            .add_enabled(has_song, egui::Button::new("Paste lyrics..."))
+            .clicked()
+        {
+            ui.close_menu();
+            self.paste_text = self.lyrics.plain_text();
+            self.paste_open = true;
+        }
+        ui.separator();
+        let synced = self.lyrics.is_synced();
+        if ui
+            .add_enabled(synced, egui::Button::new("Check timing against the audio"))
+            .clicked()
+        {
+            ui.close_menu();
+            if let Some(msg) = self.auto_sync(true) {
+                self.status = msg;
             }
-            if ui.button("Send feedback...").clicked() {
-                ui.close_menu();
-                self.settings_page = options::FEEDBACK_PAGE;
-                self.go_to(Tab::Settings);
+        }
+        ui.horizontal(|ui| {
+            ui.label("Timing:");
+            if ui
+                .add_enabled(synced, egui::Button::new("0.25 s earlier"))
+                .clicked()
+            {
+                self.shift_lyrics(-0.25);
+            }
+            if ui
+                .add_enabled(synced, egui::Button::new("0.25 s later"))
+                .clicked()
+            {
+                self.shift_lyrics(0.25);
             }
         });
-    }
-
-    fn lyrics_menu(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("Lyrics", |ui| {
-            let has_song = self.song.is_some();
-            if ui
-                .add_enabled(has_song, egui::Button::new("Search online..."))
-                .clicked()
+        if ui
+            .add_enabled(
+                has_song && !self.lyrics.lines.is_empty(),
+                egui::Button::new("Tap to sync (re-time lines)"),
+            )
+            .clicked()
+        {
+            ui.close_menu();
+            self.start_tap_sync();
+        }
+        if ui
+            .add_enabled(
+                !self.lyrics.lines.is_empty(),
+                egui::Button::new("Export as .lrc..."),
+            )
+            .clicked()
+        {
+            ui.close_menu();
+            let name = self
+                .song
+                .as_ref()
+                .and_then(|s| s.path.file_stem())
+                .map(|s| format!("{}.lrc", s.to_string_lossy()))
+                .unwrap_or_else(|| "lyrics.lrc".into());
+            if let Some(p) = rfd::FileDialog::new()
+                .add_filter("LRC", &["lrc"])
+                .set_file_name(name)
+                .save_file()
             {
-                ui.close_menu();
-                self.open_lyrics_search();
-            }
-            if ui
-                .add_enabled(has_song, egui::Button::new("Open .lrc / .txt file..."))
-                .clicked()
-            {
-                ui.close_menu();
-                if let Some(p) = rfd::FileDialog::new()
-                    .add_filter("Lyrics", &["lrc", "txt"])
-                    .pick_file()
-                {
-                    match std::fs::read_to_string(&p) {
-                        Ok(t) => self.set_lyrics_text(&t, false),
-                        Err(e) => self.status = format!("Could not read lyrics: {e}"),
-                    }
+                if let Err(e) = std::fs::write(&p, self.lyrics.to_lrc()) {
+                    self.status = format!("Could not save: {e}");
+                } else {
+                    self.status = format!("Saved {}", p.display());
                 }
             }
-            if ui
-                .add_enabled(has_song, egui::Button::new("Paste lyrics..."))
-                .clicked()
-            {
-                ui.close_menu();
-                self.paste_text = self.lyrics.plain_text();
-                self.paste_open = true;
-            }
-            ui.separator();
-            let synced = self.lyrics.is_synced();
-            if ui
-                .add_enabled(synced, egui::Button::new("Check timing against the audio"))
-                .clicked()
-            {
-                ui.close_menu();
-                if let Some(msg) = self.auto_sync(true) {
-                    self.status = msg;
-                }
-            }
-            ui.horizontal(|ui| {
-                ui.label("Timing:");
-                if ui
-                    .add_enabled(synced, egui::Button::new("0.25 s earlier"))
-                    .clicked()
-                {
-                    self.shift_lyrics(-0.25);
-                }
-                if ui
-                    .add_enabled(synced, egui::Button::new("0.25 s later"))
-                    .clicked()
-                {
-                    self.shift_lyrics(0.25);
-                }
-            });
-            if ui
-                .add_enabled(
-                    has_song && !self.lyrics.lines.is_empty(),
-                    egui::Button::new("Tap to sync (re-time lines)"),
-                )
-                .clicked()
-            {
-                ui.close_menu();
-                self.start_tap_sync();
-            }
-            if ui
-                .add_enabled(
-                    !self.lyrics.lines.is_empty(),
-                    egui::Button::new("Export as .lrc..."),
-                )
-                .clicked()
-            {
-                ui.close_menu();
-                let name = self
-                    .song
-                    .as_ref()
-                    .and_then(|s| s.path.file_stem())
-                    .map(|s| format!("{}.lrc", s.to_string_lossy()))
-                    .unwrap_or_else(|| "lyrics.lrc".into());
-                if let Some(p) = rfd::FileDialog::new()
-                    .add_filter("LRC", &["lrc"])
-                    .set_file_name(name)
-                    .save_file()
-                {
-                    if let Err(e) = std::fs::write(&p, self.lyrics.to_lrc()) {
-                        self.status = format!("Could not save: {e}");
-                    } else {
-                        self.status = format!("Saved {}", p.display());
-                    }
-                }
-            }
-        });
+        }
     }
 
     /// A word list from kaikki.org, made from Wiktionary.

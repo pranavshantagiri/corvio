@@ -168,6 +168,11 @@ impl Talk {
         }
     }
 
+    /// Different each time the app starts.
+    pub fn start(&self) -> usize {
+        self.seed
+    }
+
     /// Someone clicked him.
     pub fn poke(&mut self) {
         self.turn += 1;

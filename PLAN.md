@@ -133,6 +133,34 @@ Phases run one after another. A phase is finished when its check passes. Design 
 - [x] Dub: correct a syllable count by hand
 - [ ] Dub: video clips
 
+## Phase 6b: The deck (design 10), before the rest of Phase 6
+
+Asked for on 26 December 2026 after trying the build. An 80s hi-fi console with the clarity of a new one.
+
+### 6b.1 Shell
+- [x] Shared parts: knobs, faders, lit displays, level meters, covers that tilt towards the mouse
+- [x] One flat top bar with lines between the names; Learn larger and in its own colour; no Start, no button that appears twice
+- [x] Back returns to where you were: the same screen, place in the song and recording
+- [x] The window shrinks to a small bar that stays on top
+- [x] The picture in the header goes round from bars to wave to record, never to nothing
+### 6b.2 Library as the front page
+- [x] A wall of covers in different sizes, in sections, with a colour for each artist
+- [x] Filters at the right
+- [x] Crovious sits on the covers and hops
+### 6b.3 Player
+- [x] A deck: a record to turn by hand, display, equaliser, cue points and loop with names, tempo, key and volume in reach
+- [x] A Learn button at the bottom right in a contrasting colour
+### 6b.4 Karaoke
+- [x] Its own screen: cover and controls at the left, lyrics over the rest; a second view with the notes
+- [x] Click the waveform to go there, also while recording; Record begins there
+### 6b.5 Other screens
+- [ ] Words: a starter set of singing words; review becomes part of it
+- [ ] Warm-up: larger controls; a guided routine and links to trusted voice material at the right
+- [ ] Settings: theme cards, knobs and switches
+### 6b.6 Check
+- [ ] A critic looks at every screen; pictures at 1200 and 820 wide, in Black and Dusk
+- [ ] Opening a second copy brings the first one forward
+
 ## Phase 7: Band (design 8, R9)
 - [ ] Rooms: one person opens a room, the others on the same Wi-Fi see it and join; no account
 - [ ] Everyone picks a part: notes for the flute, notes for the violin, lyrics for the singer

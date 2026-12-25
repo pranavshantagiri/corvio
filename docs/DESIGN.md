@@ -10,7 +10,7 @@ Written 22 December 2026 after the first alpha was used on real songs. Tasks are
 | Buttons look wonky | The interface font sits 0.16 of its size above the middle of its line (3 px at the old tab size). The menu bar also cut the padding to 2 px and mixed two text sizes. Both fixed. Heights also vary: 30, 36, 38, 40, 44 | Centre labels by the height of their capitals; one set of sizes |
 | Song name and lyrics look cheap | Plain text on a flat panel, no picture | A song header built on the cover art |
 | Text sounds like AI | Every control had a sentence explaining it | Labels only. No slogans or descriptions inside the app |
-| The crow is everywhere | It was placed on every singing screen | Start screen only |
+| The crow is everywhere | It was placed on every singing screen | The front page only |
 | Words don't match the singing | Two faults, measured in section 5 | Fix the clock, then the word finder |
 
 ## 2. Look
@@ -62,7 +62,7 @@ The owner's own players, from screenshots. Ideas are taken; code, images and ski
 
 ## 3. Crovious
 
-The crow is called **Crovious**. He appears on the start screen only: face at the top right, with a text box beside him, in the manner of Clippy.
+The crow is called **Crovious**. He appears on the front page only (since 26 December 2026: on the edge of the covers), with a text box beside him, in the manner of Clippy.
 
 - First start: `I'm Crovious. Open a song or drop one here.` and a close button.
 - Closing the box closes it for good. Clicking his face opens it again.
@@ -223,3 +223,24 @@ Paid services teach several instruments with courses, thousands of songs, notes 
 - **Songs stay with their owners.** A pack never holds a recording, lyrics or a transcription of a protected song. It may name a song and hold sections, loops, speeds and exercises, which Corvio applies to the copy the player already has. Original, public domain and openly licensed music may be included whole.
 - **No program code in a pack**, only data, so installing one is safe.
 - **Selling** needs payments, accounts, refunds, tax and checking what is uploaded. Not before 1.0; a link to support the maker comes first.
+
+## 10. The deck
+
+What the first users said on 26 December 2026: the front page is dull, Player has nothing going for it, Karaoke looks the same as Player, and the same buttons appear two and three times. The answer is one idea carried through: **Corvio is a hi-fi deck of the 1980s, as clear as a new one.**
+
+- **Parts you want to touch.** Knobs in a ring of lamps, faders, a record to turn by hand, covers that lean towards the mouse. Each moves only when touched, so a still screen costs nothing.
+- **Every control once.** The top bar says where you are. A screen never repeats it.
+- **Every control says what it does.** "Cue 1" and "Loop in", not "1" and "A".
+- **Colour has meaning.** Orange is the song, teal is your voice and Karaoke, violet is Learn. Artists have colours of their own on the wall.
+
+| Screen | What it is for | What fills it |
+|---|---|---|
+| Library | Choose | Covers in different sizes, filters at the right |
+| Player | Listen and play with the song | The record, display, equaliser, cue points, knobs |
+| Karaoke | Sing | Lyrics, very large; or the notes |
+| Learn | One line at a time | The track of words or notes |
+| Warm-up | Before singing | A routine to follow |
+
+Leaving a screen loses nothing: one button goes back to the same second. The window can shrink to a bar 46 high.
+
+Ideas came from the foobar2000 skin Eole and from Winamp; no files or pictures were taken from either.

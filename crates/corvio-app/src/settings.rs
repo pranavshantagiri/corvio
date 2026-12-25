@@ -34,9 +34,6 @@ pub struct Settings {
     // Start
     pub crovious: bool,
     pub crovious_box: bool,
-    pub start_library: bool,
-    /// Where a song opened from the start screen goes.
-    pub start_in: String,
     pub reopen: bool,
     pub last_song: String,
     /// The small windows; see `app/panes.rs`.
@@ -64,6 +61,8 @@ pub struct Settings {
     pub sound_delay: f64,
     // Singing
     pub run_up: f64,
+    /// Karaoke shows the notes, not only the words.
+    pub karaoke_notes: bool,
     pub voice_delay: f64,
     /// The exercise in Learn: the tune, or the timing.
     pub tune: bool,
@@ -113,8 +112,6 @@ impl Default for Settings {
             visual: crate::visual::KINDS[0].into(),
             crovious: true,
             crovious_box: true,
-            start_library: false,
-            start_in: "Player".into(),
             reopen: false,
             last_song: String::new(),
             panes: String::new(),
@@ -132,6 +129,7 @@ impl Default for Settings {
             follow: true,
             sound_delay: 0.0,
             run_up: 3.0,
+            karaoke_notes: false,
             voice_delay: 0.0,
             tune: false,
             recall: false,
@@ -183,8 +181,6 @@ impl Settings {
             ("note_names", Yes(&mut self.note_names)),
             ("crovious", Yes(&mut self.crovious)),
             ("crovious_box", Yes(&mut self.crovious_box)),
-            ("start_library", Yes(&mut self.start_library)),
-            ("start_in", Text(&mut self.start_in)),
             ("reopen", Yes(&mut self.reopen)),
             ("last_song", Text(&mut self.last_song)),
             ("panes", Text(&mut self.panes)),
@@ -201,6 +197,7 @@ impl Settings {
             ("step", Num(&mut self.step, 1.0, 30.0)),
             ("follow", Yes(&mut self.follow)),
             ("sound_delay", Num(&mut self.sound_delay, 0.0, 0.5)),
+            ("karaoke_notes", Yes(&mut self.karaoke_notes)),
             ("run_up", Num(&mut self.run_up, 0.0, 10.0)),
             ("voice_delay", Num(&mut self.voice_delay, -0.5, 0.5)),
             ("tune", Yes(&mut self.tune)),

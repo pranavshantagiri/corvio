@@ -486,6 +486,8 @@ pub fn waveform(
         let b = c * peaks.len() / cols;
         let (lo, hi) = peaks[b.min(peaks.len() - 1)];
         let x = rect.left() + c as f32 + 0.5;
+        let sung = x < x_of(playhead_secs);
+        let color = if sung { th().song } else { color };
         painter.line_segment(
             [Pos2::new(x, mid - hi * half), Pos2::new(x, mid - lo * half)],
             Stroke::new(1.0, color),
@@ -502,7 +504,7 @@ pub fn waveform(
         let part = Rect::from_x_y_ranges(x_of(a)..=x_of(b), rect.y_range());
         painter.rect_filled(part, 0.0, th().you.gamma_multiply(0.18));
     }
-    for (name, t) in ["A", "B"].iter().zip(marks.ab) {
+    for (name, t) in ["[", "]"].iter().zip(marks.ab) {
         let Some(x) = t.map(x_of) else { continue };
         painter.vline(x, rect.y_range(), Stroke::new(2.0, th().you));
         flag(&painter, Pos2::new(x, rect.bottom() - 13.0), name, th().you);

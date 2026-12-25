@@ -2,7 +2,7 @@
 //! screens. Nothing appears on the desktop and no library is opened but an
 //! empty one of its own.
 //!
-//! `CORVIO_STEPS="click:Sing;wait:1;shot:sing" cargo test look -- --ignored --nocapture`
+//! `CORVIO_STEPS="click:Karaoke;wait:1;shot:sing" cargo test look -- --ignored --nocapture`
 //! writes `sing.png` into `target/look`. Steps, separated by `;`:
 //! `music:folder` (into the library), `open:file or folder`, `double:name`, `click:name`, `right:name`, `tap:x,y`, `drag:x,y,x,y`, `wheel:x,y,by`,
 //! `key:name`, `hold:key,ms`, `type:text`, `wait:secs`, `size:w,h`,
@@ -293,10 +293,12 @@ fn every_screen_opens() {
     let mut app = Look::new();
     for (tab, shows) in [
         ("Library", "No music folders"),
-        ("Sing", "Open file"),
+        ("Player", "Open file"),
+        ("Karaoke", "Demo song"),
+        ("Learn", "Demo song"),
+        ("Warm-up", "Find range"),
         ("Words", "Words"),
-        ("Recordings", "Recordings"),
-        ("Review", "Review"),
+        ("Review", "None due, 0 in deck"),
         ("Settings", "Theme"),
     ] {
         assert!(app.click(tab), "no button {tab}");
@@ -325,7 +327,7 @@ fn library_sorts_and_keeps_playlists() {
     std::fs::create_dir_all(&dir).unwrap();
     tones(&dir, &[3.0, 1.0, 2.0]);
     look.app.state().app().add_music(&dir);
-    look.click("Library");
+    look.run("click:Library;click:Songs");
     // egui takes two quick clicks for a double-click, wherever they are.
     look.wait(0.35);
     assert!(look.click("Song 2"), "the folder was not read");
@@ -518,7 +520,8 @@ fn the_queue_plays_on_by_itself() {
 
     let now = |l: &Look| l.app.state().app().playing.state().queue.now();
     let until = |l: &mut Look, what: &str, yes: &dyn Fn(&Look) -> bool| {
-        for _ in 0..200 {
+        // It takes a second or two; a busy computer may need far longer.
+        for _ in 0..800 {
             if yes(l) {
                 return;
             }

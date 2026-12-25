@@ -13,7 +13,6 @@ use corvio_core::practice::take::{self, LineScore, LivePitch, Move, Note, Point,
 
 #[derive(PartialEq, Clone, Copy)]
 pub(super) enum Way {
-    Listen,
     Along,
     Learn,
 }
@@ -69,6 +68,13 @@ pub(super) struct Singing {
     /// Singing part of the finished take again: the line, and the song time
     /// to replace.
     pub(super) retake: Option<Retake>,
+}
+
+impl Singing {
+    /// Recording until it is stopped, not one line again.
+    pub(super) fn open_end(&self) -> bool {
+        !self.add && self.retake.as_ref().is_none_or(|r| r.to.is_none())
+    }
 }
 
 /// The stretch of song time to replace, up to `to` or to where it is stopped.
@@ -791,10 +797,8 @@ impl App {
                 self.status = "Practice stopped".into();
             }
             Way::Along if self.singing.is_some() => self.stop_singing(),
-            Way::Along if self.hearing_take => self.toggle_play(),
-            Way::Along => self.start_singing(0.0),
+            Way::Along => self.toggle_play(),
             Way::Learn => self.drill_line(self.selected.unwrap_or(0)),
-            Way::Listen => self.toggle_play(),
         }
     }
 }
@@ -813,7 +817,7 @@ mod tests {
         let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo");
         let demo = demo.join("Corvio Demo - Line by Line.wav");
         let mut look = Look::new();
-        look.run(&format!("open:{};click:Sing;click:Karaoke", demo.display()));
+        look.run(&format!("open:{};click:Karaoke", demo.display()));
         for _ in 0..200 {
             look.wait(0.05);
             if !look.app.state().app().map.busy() {
@@ -823,7 +827,7 @@ mod tests {
         let lead = look.app.state().app().map.notes.clone();
         assert!(lead.len() > 8, "no melody found");
         assert_eq!(look.app.state().app().target(), lead);
-        look.run("click:Above;click:Guide;wait:0.1");
+        look.run("click:Notes;wait:0.1;click:Above;click:Guide;wait:0.1");
         {
             let state = look.app.state();
             let app = state.app();
@@ -833,22 +837,36 @@ mod tests {
             assert_eq!(app.hummed, Some(Part::Above));
         }
         // Elsewhere there is only the tune, and nobody hums.
-        look.run("click:Listen;wait:0.1");
+        look.run("click:Learn;wait:0.1");
         assert_eq!(look.app.state().app().target(), lead);
         assert_eq!(look.app.state().app().hummed, None);
     }
 
     #[test]
-    fn the_start_screen_opens_where_you_choose() {
+    fn leaving_karaoke_and_coming_back() {
         let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo");
         let demo = demo.join("Corvio Demo - Line by Line.wav");
         let mut look = Look::new();
-        look.run("click:Karaoke;wait:0.1");
-        assert!(look.app.state().app().tab == Tab::Start, "no song yet");
-        look.run(&format!("open:{};click:Start;wait:0.4", demo.display()));
+        look.run(&format!("open:{};wait:0.5;click:Library;wait:0.1", demo.display()));
         assert!(look.click("Line by Line"), "not among the recent songs");
+        look.wait(0.3);
+        assert!(look.app.state().app().tab == Tab::Player);
+        look.run("click:Karaoke;wait:0.1");
+        {
+            let state = look.app.state();
+            let mut app = state.app();
+            app.send(Command::Pause);
+            app.seek_secs(7.0);
+        }
+        look.run("wait:0.1;click:Warm-up;wait:0.1");
+        assert!(look.app.state().app().tab == Tab::Warm);
+        look.app.state().app().seek_secs(1.0);
         look.wait(0.1);
-        assert!(look.app.state().app().tab == Tab::Practice);
-        assert!(look.app.state().app().way == Way::Along);
+        look.app.state().app().go_back();
+        look.wait(0.1);
+        let state = look.app.state();
+        let app = state.app();
+        assert!(app.tab == Tab::Practice && app.way == Way::Along);
+        assert!((app.position_secs() - 7.0).abs() < 0.2);
     }
 }

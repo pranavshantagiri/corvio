@@ -721,7 +721,7 @@ mod tests {
     fn voices_are_there_again() {
         let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo");
         let demo = demo.join("Corvio Demo - Line by Line.wav");
-        let open = format!("open:{};click:Sing;click:Karaoke;wait:0.2", demo.display());
+        let open = format!("open:{};click:Karaoke;wait:0.2", demo.display());
         let voice = |name: &str| {
             let k = Kept {
                 file: keep::new_file(),
@@ -756,7 +756,7 @@ mod tests {
         let mut look = Look::new();
         look.run(&format!("open:{};wait:0.3", demo.display()));
         assert!(look.app.state().app().voices.all.is_empty());
-        look.run("click:Sing;click:Karaoke;wait:0.2");
+        look.run("click:Karaoke;wait:0.2");
         for _ in 0..200 {
             look.wait(0.05);
             let state = look.app.state();

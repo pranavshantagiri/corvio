@@ -2,31 +2,15 @@
 //!
 //! Two colours carry meaning everywhere: the song's and the singer's.
 
+use super::deck::key_text;
 use super::sing::recordings_dir;
 use super::*;
-use crate::theme::shade;
-use crate::widgets::{Move, Touch};
+use crate::widgets::Touch;
 use corvio_core::practice::coach::note_name;
 use corvio_core::practice::harmony::{self, Part};
 use corvio_core::practice::take::Point;
 
 const NO_MIC: &str = "No signal from the microphone. Windows Settings > Privacy > Microphone";
-
-/// Where a song opened from the start screen goes.
-const PLACES: [(&str, &str); 3] = [
-    ("Player", "Songs, queue and lyrics"),
-    ("Karaoke", "Sing along and record"),
-    ("Learn", "One line at a time"),
-];
-
-/// What was clicked on the start screen.
-#[derive(Default)]
-struct Opening {
-    dialog: bool,
-    demo: bool,
-    /// Go to the chosen place with the song that is open.
-    go: bool,
-}
 
 /// Which voice to sing, right to left. The part is locked while recording.
 fn part_keys(
@@ -58,15 +42,6 @@ fn part_keys(
     }
 }
 
-/// "-2", "0", "+1".
-fn key_text(k: i32) -> String {
-    if k > 0 {
-        format!("+{k}")
-    } else {
-        k.to_string()
-    }
-}
-
 fn score_color(s: f32, pass: f64) -> Color32 {
     if s as f64 >= pass {
         th().you
@@ -87,8 +62,17 @@ impl App {
         if self.song.is_none() {
             egui::CentralPanel::default()
                 .frame(bare(6))
-                .show(ctx, |ui| self.start_screen(ui));
+                .show(ctx, |ui| {
+                    let name = if self.way == Way::Learn { "Learn" } else { "Karaoke" };
+                    section(ui, name, |_| {}, |ui| {
+                        self.shelf.covers.take_in(ui.ctx());
+                        self.wall_view(ui)
+                    })
+                });
             return;
+        }
+        if self.way == Way::Along {
+            return self.karaoke_screen(ctx);
         }
         egui::TopBottomPanel::top("song")
             .frame(bare(0))
@@ -136,230 +120,7 @@ impl App {
             });
     }
 
-    pub(super) fn start_screen(&mut self, ui: &mut egui::Ui) {
-        let mut open = None;
-        let mut perch = None;
-        // Beside Crovious if there is room, else in a panel of their own.
-        let beside = self.set.crovious && !th().simple && ui.available_width() > 1100.0;
-        let mut picked = Opening::default();
-        if self.set.crovious {
-            // In a simple theme he is bigger, with the moon behind him.
-            let part = if self.recent.is_empty() { 0.36 } else { 0.24 };
-            let tall = if th().simple {
-                (ui.available_height() * part).clamp(118.0, 250.0)
-            } else {
-                118.0
-            };
-            let sky = th().simple && th().glass == 0.0;
-            if sky {
-                // It runs on below the panel, whose corners are round.
-                let mut sky = ui.available_rect_before_wrap();
-                sky.set_height(tall + 40.0);
-                widgets::evening(ui.painter(), sky, 0.0);
-            }
-            // He sits on the edge of the panel below, so no gap.
-            let gap = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
-            ui.horizontal(|ui| {
-                if beside {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    picked = self.open_keys(ui);
-                }
-                ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
-                    let (seat, r) =
-                        ui.allocate_exact_size(crate::mascot::size(tall), egui::Sense::click());
-                    r.widget_info(|| {
-                        let on = ui.is_enabled();
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, on, "Crovious")
-                    });
-                    perch = Some(seat);
-                    if sky {
-                        let at = seat.center() - Vec2::new(0.0, tall * 0.04);
-                        let c = crate::mascot::moon(th());
-                        ui.painter().circle_filled(at, tall * 0.45, c);
-                    }
-                    if r.clicked() {
-                        // The first click brings his box back, the next ones
-                        // get another line out of him.
-                        if self.set.crovious_box {
-                            self.talk.poke();
-                        }
-                        self.set.crovious_box = true;
-                    }
-                    if self.set.crovious_box {
-                        // The box is as wide as its words, with its tail
-                        // pointing at his beak.
-                        let text = self.talk.line();
-                        let font = egui::TextStyle::Body.resolve(ui.style());
-                        let g = ui.painter().layout_no_wrap(text.into(), font, th().text);
-                        let size = g.size() + Vec2::new(62.0, 22.0);
-                        let right = seat.left() - 8.0;
-                        let mid = crate::mascot::beak(seat);
-                        let rect = egui::Rect::from_min_size(
-                            egui::pos2(right - size.x, mid - size.y * 0.5),
-                            size,
-                        );
-                        let p = ui.painter();
-                        let line = egui::Stroke::new(1.0, shade(th().key, 0.1));
-                        let inside = egui::StrokeKind::Inside;
-                        p.rect(rect, th().corner, th().well, line, inside);
-                        let tip = rect.right_center();
-                        let tail = |x: f32, y: f32| tip + Vec2::new(x, y);
-                        p.add(egui::Shape::convex_polygon(
-                            vec![tail(-1.0, -7.0), tail(9.0, 0.0), tail(-1.0, 7.0)],
-                            th().well,
-                            egui::Stroke::NONE,
-                        ));
-                        p.line_segment([tail(-0.5, -7.0), tail(9.0, 0.0)], line);
-                        p.line_segment([tail(9.0, 0.0), tail(-0.5, 7.0)], line);
-                        let at = rect.left_center() + Vec2::new(12.0, -g.size().y * 0.5);
-                        p.galley(at, g, th().text);
-                        let x = egui::Rect::from_center_size(
-                            rect.right_center() - Vec2::new(22.0, 0.0),
-                            Vec2::new(26.0, 22.0),
-                        );
-                        if ui.put(x, Key::icon(Icon::Close, "Close")).clicked() {
-                            self.set.crovious_box = false;
-                        }
-                    }
-                });
-            });
-            ui.spacing_mut().item_spacing.y = gap;
-        }
-        if !beside {
-            section(
-                ui,
-                "Open",
-                |_| {},
-                |ui| {
-                    ui.horizontal_wrapped(|ui| picked = self.open_keys(ui));
-                },
-            );
-        }
-        if let Some(seat) = perch {
-            if self.crow.is_none() {
-                self.crow = crate::mascot::load(ui.ctx(), th());
-            }
-            if let Some(crow) = &self.crow {
-                crate::mascot::sit(ui, seat, crow);
-            }
-        }
-        ui.add_space(6.0);
-        self.shelf.covers.take_in(ui.ctx());
-        const SIDE: f32 = 124.0;
-        let albums = std::mem::take(&mut self.shelf.albums);
-        let mut album = None;
-        if !self.recent.is_empty() || albums.is_empty() {
-            section(
-                ui,
-                "Recent",
-                |_| {},
-                |ui| {
-                    let mut area = egui::ScrollArea::vertical().auto_shrink([false; 2]);
-                    if !albums.is_empty() {
-                        area = area.max_height(SIDE + 46.0);
-                    }
-                    area.id_salt("recent").show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::splat(12.0);
-                            for &i in self.recent.iter().take(60) {
-                                let Some(s) = self.library.get(i) else {
-                                    continue;
-                                };
-                                let art = self.shelf.covers.get(&s.path);
-                                let r = player::tile(ui, art, &s.title, &s.artist, SIDE);
-                                if r.clicked() {
-                                    open = Some(PathBuf::from(&s.path));
-                                }
-                            }
-                        });
-                    });
-                },
-            );
-            ui.add_space(6.0);
-        }
-        if !albums.is_empty() {
-            section(
-                ui,
-                "Library",
-                |_| {},
-                |ui| {
-                    let area = egui::ScrollArea::vertical().auto_shrink([false; 2]);
-                    area.id_salt("albums").show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::splat(12.0);
-                            for a in albums.iter().take(60) {
-                                let first = &self.index.tracks[a.tracks[0]].path;
-                                let art = self.shelf.covers.get(first);
-                                if player::tile(ui, art, &a.name, &a.artist, SIDE).clicked() {
-                                    album = Some(a.tracks.clone());
-                                }
-                            }
-                        });
-                    });
-                },
-            );
-        }
-        self.shelf.albums = albums;
-        let Opening { dialog, demo, go } = picked;
-        let opens = dialog || demo || open.is_some() || album.is_some();
-        if let Some(tracks) = album {
-            self.play_tracks(&tracks, 0);
-        }
-        if dialog {
-            self.open_song_dialog();
-        }
-        if demo {
-            self.open_demo();
-        }
-        if let Some(p) = open {
-            if p.exists() {
-                self.open_song(p);
-            } else {
-                self.status = format!("File not found: {}", p.display());
-            }
-        }
-        if go || opens && self.playing.opening() {
-            match self.set.start_in.as_str() {
-                "Player" => self.go_to(Tab::Player),
-                "Learn" => self.go_way(Way::Learn),
-                "Karaoke" => self.go_way(Way::Along),
-                _ => self.go_way(Way::Listen),
-            }
-        }
-    }
-
-    /// Where to go, and what to open there.
-    fn open_keys(&mut self, ui: &mut egui::Ui) -> Opening {
-        let mut o = Opening::default();
-        let size = Vec2::new(104.0, 40.0);
-        ui.set_min_height(size.y);
-        ui.add_space(6.0);
-        ui.label(RichText::new("Open in").weak());
-        for (name, note) in PLACES {
-            let k = Key::new(name).on(self.set.start_in == name).min_size(size);
-            if ui.add(k).on_hover_text(note).clicked() {
-                self.set.start_in = name.into();
-                // With a song open there is nothing left to choose.
-                o.go = self.song.is_some();
-            }
-        }
-        ui.add_space(14.0);
-        ui.add_enabled_ui(!self.playing.opening(), |ui| {
-            let main = Key::new("Open file").fill(th().song).min_size(size);
-            o.dialog = ui.add(main).clicked();
-            o.demo = ui.add(Key::new("Demo song").min_size(size)).clicked();
-        });
-        ui.add_space(14.0);
-        if ui.add(Key::new("Warm-up").min_size(size)).clicked() {
-            self.go_to(Tab::Warm);
-        }
-        if self.playing.opening() {
-            ui.spinner();
-        }
-        o
-    }
-
-    fn open_demo(&mut self) {
+    pub(super) fn open_demo(&mut self) {
         let dir = data_dir().join("Demo");
         let song = dir.join("Corvio Demo - Line by Line.flac");
         let res = std::fs::create_dir_all(&dir)
@@ -374,7 +135,7 @@ impl App {
         }
     }
 
-    /// Cover, title and format over the cover art, with the three modes.
+    /// Cover, title and format over the cover art, with the visual at the right.
     fn header(&mut self, ui: &mut egui::Ui) {
         let t = th();
         let height = if ui.ctx().screen_rect().height() < 640.0 {
@@ -408,12 +169,11 @@ impl App {
         let art = egui::Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::splat(side));
         player::cover(&p, art, song.cover.as_ref(), &song.title);
 
-        let modes = 330.0;
+        let modes = 8.0;
         let kind = self.set.visual.clone();
         let visual = match kind.as_str() {
             _ if rect.width() < 900.0 => 0.0,
             "Record" => side,
-            "Off" => 24.0,
             _ => 200.0,
         };
         let mut words = rect.shrink2(Vec2::new(8.0, 8.0));
@@ -438,32 +198,10 @@ impl App {
             line(&mut left, RichText::new(&song.format).small());
         }
 
-        let busy = self.singing.is_some() || self.practice.is_some();
         if visual > 0.0 {
             let at = egui::pos2(rect.right() - modes - visual, rect.top() + 8.0);
             let area = egui::Rect::from_min_size(at, Vec2::new(visual, side));
             self.show_visual(ui, area);
-        }
-        let mut right = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect.shrink2(Vec2::new(8.0, 0.0)))
-                .layout(egui::Layout::right_to_left(Align::Center)),
-        );
-        right.spacing_mut().item_spacing.x = if t.simple { 8.0 } else { 2.0 };
-        for (way, name, color) in [
-            (Way::Learn, "Learn", t.throat),
-            (Way::Along, "Karaoke", t.you),
-            (Way::Listen, "Listen", t.song),
-        ] {
-            let on = self.way == way;
-            let tall = if t.simple { 40.0 } else { 32.0 };
-            let mut k = Key::new(name).on(on).min_size(Vec2::new(96.0, tall));
-            if t.simple && on {
-                k = k.fill(color);
-            }
-            if right.add_enabled(on || !busy, k).clicked() {
-                self.go_way(way);
-            }
         }
     }
 
@@ -496,6 +234,10 @@ impl App {
         }
         self.tab = Tab::Practice;
         if self.way != way {
+            self.stop_singing();
+            if self.practice.is_some() {
+                self.stop_practice();
+            }
             self.way = way;
             self.leave_take();
             self.set_checking(false);
@@ -503,7 +245,7 @@ impl App {
         }
     }
 
-    fn stage(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn stage(&mut self, ui: &mut egui::Ui) {
         if let Some(next) = self.tap_sync {
             self.tap_banner(ui, next);
             ui.add_space(6.0);
@@ -608,7 +350,7 @@ impl App {
     }
 
     /// One short line on what is going on, and its colour.
-    fn state(&self) -> (String, Color32) {
+    pub(super) fn state(&self) -> (String, Color32) {
         let t = th();
         if self.way == Way::Learn {
             return self.coach_state();
@@ -751,7 +493,7 @@ impl App {
     }
 
     /// The line being sung, large, and the one after it.
-    fn big_words(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn big_words(&mut self, ui: &mut egui::Ui) {
         let t = th();
         if self.lyrics.lines.is_empty() {
             ui.horizontal(|ui| {
@@ -824,7 +566,7 @@ impl App {
         }
     }
 
-    fn take_panel(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn take_panel(&mut self, ui: &mut egui::Ui) {
         let Some(f) = self.voices.get() else { return };
         if self.singing.is_some() {
             return;
@@ -1282,53 +1024,8 @@ impl App {
         let song = self.song.as_ref().unwrap();
         let (duration, quiet_ok, centre) = (song.duration, song.karaoke_ok, song.centre);
         let pos = self.position_secs();
-        let busy = self.practice.is_some() || self.singing.is_some();
-        let spans: Vec<(f64, f64)> = self
-            .lyrics
-            .lines
-            .iter()
-            .filter_map(|l| Some((l.start?, l.end?)))
-            .collect();
-        let peaks = &self.song.as_ref().unwrap().peaks;
-        let marks = widgets::Marks {
-            ab: self.ab,
-            pads: &self.pads,
-        };
-        let moved = widgets::waveform(
-            ui,
-            peaks,
-            duration,
-            &spans,
-            self.selected,
-            pos,
-            40.0,
-            &marks,
-        );
-        match moved.filter(|_| !busy) {
-            Some(Move::To(t)) => {
-                self.seek_secs(t);
-                if let Some(i) = self.lyrics.line_at(t) {
-                    self.selected = Some(i);
-                    self.apply_loop();
-                }
-            }
-            Some(Move::Edge(k, t)) => {
-                // The edges may not pass each other while held.
-                let t = match (k, self.ab) {
-                    (0, [_, Some(b)]) => t.min(b - 0.2),
-                    (1, [Some(a), _]) => t.max(a + 0.2),
-                    _ => t,
-                };
-                self.set_ab(k, Some(t));
-            }
-            None => {}
-        }
-        // The notes need the room more than the pads do.
-        let low = ui.ctx().screen_rect().height() < 640.0;
-        if self.way != Way::Learn && !low && (!th().simple || self.extras) {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| self.pad_row(ui, busy));
-        }
+        let busy = self.practice.is_some();
+        self.wave_row(ui, 40.0);
         ui.add_space(6.0);
         let wide = ui.available_width() > 1130.0;
         ui.horizontal(|ui| {
@@ -1365,41 +1062,6 @@ impl App {
         if open && self.singing.is_none() {
             ui.add_space(4.0);
             ui.horizontal(|ui| self.song_settings(ui, busy, quiet_ok, centre));
-        }
-    }
-
-    fn pad_row(&mut self, ui: &mut egui::Ui, busy: bool) {
-        if busy {
-            ui.disable();
-        }
-        ui.spacing_mut().item_spacing.x = 3.0;
-        for i in 0..self.pads.len() {
-            let mut k = Key::new((i + 1).to_string()).min_size(Vec2::new(44.0, 26.0));
-            let tip = match self.pads[i] {
-                Some(t) => {
-                    k = k.fill(th().song);
-                    let at = widgets::fmt_time(t);
-                    format!("{at}. Right-click to clear")
-                }
-                None => "Click to keep this moment".into(),
-            };
-            let r = ui.add(k).on_hover_text(tip);
-            if r.clicked() {
-                self.press_pad(i);
-            }
-            if r.secondary_clicked() {
-                self.set_pad(i, None);
-            }
-        }
-        ui.add_space(10.0);
-        for (i, name) in ["A", "B"].into_iter().enumerate() {
-            let on = self.ab[i].is_some();
-            let k = Key::new(name).on(on).min_size(Vec2::new(36.0, 26.0));
-            let tip = ["Loop from here", "Loop to here"][i];
-            if ui.add(k).on_hover_text(tip).clicked() {
-                let now = self.position_secs();
-                self.set_ab(i, (!on).then_some(now));
-            }
         }
     }
 
@@ -1471,100 +1133,22 @@ impl App {
         });
     }
 
-    fn step_line(&mut self, by: i64) {
-        let pos = self.position_secs();
-        let now = self.lyrics.line_at(pos).or(self.selected);
-        let i = now.map_or(0, |i| (i as i64 + by).max(0) as usize);
-        if i < self.lyrics.lines.len() {
-            self.select_line(i, true);
-        }
-    }
-
     fn main_controls(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.x = 3.0;
         let big = Vec2::new(56.0, 34.0);
-        let small = Vec2::new(36.0, 34.0);
         let play = if self.is_playing() {
             Key::icon(Icon::Pause, "Pause")
         } else {
             Key::icon(Icon::Play, "Play")
         };
-        match self.way {
-            Way::Listen => {
-                let back = Key::icon(Icon::Back, "Previous line").min_size(small);
-                if ui.add(back).clicked() {
-                    self.step_line(-1);
-                }
-                if ui.add(play.fill(th().song).min_size(big)).clicked() {
-                    self.toggle_play();
-                }
-                let next = Key::icon(Icon::Next, "Next line").min_size(small);
-                if ui.add(next).clicked() {
-                    self.step_line(1);
-                }
-                ui.add_space(4.0);
-                let k = Key::new("Loop line")
-                    .on(self.loop_line)
-                    .min_size(Vec2::new(0.0, 34.0));
-                if ui.add(k).clicked() {
-                    self.loop_line ^= true;
-                    self.apply_loop();
-                }
-            }
-            Way::Along if self.singing.is_some() => {
-                let stop = Key::icon(Icon::Stop, "Stop").fill(th().miss);
-                if ui.add(stop.min_size(big)).clicked() {
-                    self.stop_singing();
-                }
-            }
-            Way::Along => {
-                let rec = Key::icon(Icon::Record, "Record").fill(th().you);
-                let over = self.voices.get().map(|f| f.name.clone());
-                let mut r = ui.add(rec.min_size(big));
-                if let Some(n) = &over {
-                    r = r.on_hover_text(format!("Replaces {n}"));
-                    let n: String = n.chars().take(12).collect();
-                    ui.label(RichText::new(n).weak())
-                        .on_hover_text("What Record replaces");
-                }
-                if r.clicked() {
-                    self.start_singing(0.0);
-                }
-                if let Some((i, (s, _))) = self
-                    .selected
-                    .filter(|&i| i > 0)
-                    .and_then(|i| Some((i, self.lyrics.span(i)?)))
-                {
-                    let b = Key::new(format!("From line {}", i + 1));
-                    if ui.add(b.min_size(Vec2::new(0.0, 34.0))).clicked() {
-                        self.sing_on_from(i, s);
-                    }
-                }
-                let on = self.checking.is_some();
-                let b = Key::new("Mic").on(on).min_size(Vec2::new(0.0, 34.0));
-                if ui
-                    .add(b)
-                    .on_hover_text("Shows the note you sing, without recording")
-                    .clicked()
-                {
-                    self.set_checking(!on);
-                }
-                let b = Key::new("Warm-up").min_size(Vec2::new(0.0, 34.0));
-                if ui.add(b).clicked() {
-                    self.go_to(Tab::Warm);
-                }
-            }
-            Way::Learn => {
-                let free = self.practice.is_none();
-                if ui.add_enabled(free, play.min_size(big)).clicked() {
-                    self.toggle_play();
-                }
-            }
+        let free = self.practice.is_none();
+        if ui.add_enabled(free, play.min_size(big)).clicked() {
+            self.toggle_play();
         }
         ui.add_space(4.0);
     }
 
-    fn line_list(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn line_list(&mut self, ui: &mut egui::Ui) {
         let t = th();
         let pos = self.position_secs();
         let now = self.lyrics.line_at(pos);

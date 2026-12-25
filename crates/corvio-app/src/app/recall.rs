@@ -291,7 +291,7 @@ mod tests {
         let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo");
         let demo = demo.join("Corvio Demo - Line by Line.wav");
         let mut look = Look::new();
-        look.run(&format!("open:{};click:Sing;click:Learn", demo.display()));
+        look.run(&format!("open:{};click:Learn", demo.display()));
         look.run(
             "click:Recall;wait:0.1;click:Slowly line by line;wait:0.4;click:Whole line;wait:0.1",
         );

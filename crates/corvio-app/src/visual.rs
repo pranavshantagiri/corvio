@@ -8,7 +8,7 @@ use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, TextureId, Ui, Vec2};
 use crate::theme::{shade, th};
 
 /// The choices, in the order a click goes through them.
-pub const KINDS: [&str; 4] = ["Bars", "Wave", "Record", "Off"];
+pub const KINDS: [&str; 3] = ["Bars", "Wave", "Record"];
 /// Seconds for one turn at 33 and a third.
 const TURN: f64 = 1.8;
 const BARS: usize = 24;

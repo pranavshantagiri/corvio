@@ -1,23 +1,26 @@
 //! The library: songs, albums, artists and playlists.
 
 use super::*;
-use corvio_core::library::{self, Album, Column};
+pub(super) use corvio_core::library::Album;
+use corvio_core::library::{self, Column};
 use corvio_core::playlist;
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum View {
+    /// Covers of different sizes: the front page.
+    Covers,
     Songs,
-    Albums,
     Artists,
     Playlists,
     /// Songs with notes or progress.
     Opened,
+    Recordings,
 }
 
 /// Something opened from one of the views.
-enum Page {
+pub(super) enum Page {
     Album(Album),
     Artist(String),
     List(i64),
@@ -25,7 +28,8 @@ enum Page {
 
 pub(super) struct Shelf {
     pub(super) view: View,
-    page: Option<Page>,
+    pub(super) page: Option<Page>,
+    pub(super) wall: wall::Wall,
     sort: Option<(Column, bool)>,
     pub(super) albums: Vec<Album>,
     artists: Vec<(String, usize)>,
@@ -40,8 +44,9 @@ pub(super) struct Shelf {
 impl Shelf {
     pub(super) fn new(ctx: &egui::Context) -> Self {
         Self {
-            view: View::Songs,
+            view: View::Covers,
             page: None,
+            wall: Default::default(),
             sort: None,
             albums: Vec::new(),
             artists: Vec::new(),
@@ -50,6 +55,11 @@ impl Shelf {
             naming: None,
             covers: Covers::new(ctx),
         }
+    }
+
+    /// Whether what is shown can be filtered.
+    pub(super) fn has_rail(&self) -> bool {
+        self.page.is_none() && matches!(self.view, View::Covers | View::Songs | View::Artists)
     }
 }
 
@@ -82,9 +92,9 @@ impl Covers {
                 let Some(path) = todo.pop() else { continue };
                 let pic = corvio_core::audio::cover::find(Path::new(&path));
                 let pic = pic.and_then(|b| decode_picture(&b)).map(|p| {
-                    let p = p.resize_to_fill(200, 200, image::imageops::FilterType::Triangle);
+                    let p = p.resize_to_fill(256, 256, image::imageops::FilterType::Triangle);
                     let p = p.to_rgb8();
-                    egui::ColorImage::from_rgb([200, 200], p.as_raw())
+                    egui::ColorImage::from_rgb([256, 256], p.as_raw())
                 });
                 if tx.send((path, pic)).is_err() {
                     return;
@@ -126,7 +136,7 @@ pub(super) struct Wish {
     pub shift: Option<(usize, usize)>,
 }
 
-fn count(n: usize, what: &str) -> String {
+pub(super) fn count(n: usize, what: &str) -> String {
     let s = if n == 1 { "" } else { "s" };
     format!("{n} {what}{s}")
 }
@@ -147,6 +157,7 @@ impl App {
         self.shelf.playlists = st.playlists().unwrap_or_default();
         let paths = self.index.tracks.iter().enumerate();
         self.by_path = paths.map(|(i, t)| (PathBuf::from(&t.path), i)).collect();
+        self.shelf.wall.kinds = wall::Kinds::count(self.index.tracks.iter());
         // Positions in the old index mean nothing now.
         if matches!(self.shelf.page, Some(Page::Album(_))) {
             self.shelf.page = None;
@@ -154,13 +165,39 @@ impl App {
         self.search_again();
     }
 
-    fn search_again(&mut self) {
+    pub(super) fn search_again(&mut self) {
         self.found = self.index.search(&self.search);
+        let sieve = &self.shelf.wall.sieve;
+        self.found.retain(|&i| sieve.lets(&self.index.tracks[i]));
+        self.shelf.wall.edition += 1;
         self.shelf.albums = self.index.albums(&self.found);
+        self.add_loose_songs();
         self.shelf.artists = self.index.artists(&self.found);
         if let Some((by, back)) = self.shelf.sort {
             self.index.sort(&mut self.found, by, back);
         }
+    }
+
+    /// Songs without an album get a cover of their own, one for each artist.
+    fn add_loose_songs(&mut self) {
+        let mut by: HashMap<String, Vec<usize>> = HashMap::new();
+        for &i in &self.found {
+            let t = &self.index.tracks[i];
+            if t.album.is_empty() {
+                by.entry(t.artist.to_lowercase()).or_default().push(i);
+            }
+        }
+        let albums = &mut self.shelf.albums;
+        albums.extend(by.into_values().map(|tracks| {
+            let t = &self.index.tracks[tracks[0]];
+            let one = tracks.len() == 1;
+            Album {
+                name: if one { t.title.clone() } else { "Songs".into() },
+                artist: t.artist.clone(),
+                tracks,
+            }
+        }));
+        albums.sort_by_cached_key(|a| (a.artist.to_lowercase(), a.name.to_lowercase(), a.tracks[0]));
     }
 
     /// Look for new, changed and deleted files in the background.
@@ -218,11 +255,12 @@ impl App {
             let before = self.shelf.view;
             let v = &mut self.shelf.view;
             for (view, name) in [
+                (View::Covers, "Covers"),
                 (View::Songs, "Songs"),
-                (View::Albums, "Albums"),
                 (View::Artists, "Artists"),
                 (View::Playlists, "Playlists"),
                 (View::Opened, "Opened songs"),
+                (View::Recordings, "Recordings"),
             ] {
                 if ui.pick(v, view, name).clicked() {
                     self.shelf.page = None;
@@ -237,8 +275,9 @@ impl App {
                     self.new_playlist(&[]);
                 }
                 import = ui.key("Import").clicked();
-            } else if ui.key("Add folder").clicked() {
-                self.add_folder();
+            }
+            if self.shelf.has_rail() {
+                self.search_box(ui);
             }
             if self.scan_rx.is_some() {
                 ui.spinner();
@@ -265,8 +304,15 @@ impl App {
             None => match self.shelf.view {
                 View::Opened => self.practised_view(ui),
                 View::Playlists => self.playlists_view(ui),
+                View::Recordings => self.recordings_view(ui),
+                View::Covers => {
+                    if self.index.tracks.is_empty() && self.recent.is_empty() {
+                        ui.label(RichText::new("No music folders").weak());
+                        ui.add_space(6.0);
+                    }
+                    self.wall_view(ui)
+                }
                 View::Songs => {
-                    self.search_row(ui);
                     let found = std::mem::take(&mut self.found);
                     let sorted = self.shelf.sort;
                     let play = self.table(ui, &found, true);
@@ -279,14 +325,7 @@ impl App {
                         self.play_tracks(&found, i);
                     }
                 }
-                View::Albums => {
-                    self.search_row(ui);
-                    let albums = std::mem::take(&mut self.shelf.albums);
-                    self.wall(ui, &albums);
-                    self.shelf.albums = albums;
-                }
                 View::Artists => {
-                    self.search_row(ui);
                     let mut open = None;
                     let height = ui.spacing().interact_size.y + 2.0;
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -307,13 +346,13 @@ impl App {
         }
     }
 
-    fn search_row(&mut self, ui: &mut egui::Ui) {
-        let mut play = false;
-        ui.horizontal(|ui| {
+    fn search_box(&mut self, ui: &mut egui::Ui) {
+        let play;
+        {
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.search)
                     .hint_text("Search")
-                    .desired_width(420.0),
+                    .desired_width((ui.available_width() - 130.0).clamp(90.0, 260.0)),
             );
             if std::mem::take(&mut self.focus_search) {
                 r.request_focus();
@@ -324,15 +363,11 @@ impl App {
             play = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let (n, all) = (self.found.len(), self.index.tracks.len());
             let count = match self.shelf.view {
-                View::Albums => count(self.shelf.albums.len(), "album"),
                 View::Artists => count(self.shelf.artists.len(), "artist"),
+                _ if n == all => count(n, "track"),
                 _ => format!("{n} of {all} tracks"),
             };
-            ui.label(RichText::new(count).weak());
-        });
-        ui.add_space(4.0);
-        if self.index.tracks.is_empty() {
-            ui.label(RichText::new("No music folders").weak());
+            ui.label(RichText::new(count).small().weak());
         }
         if play && !self.found.is_empty() {
             let found = self.found.clone();
@@ -480,7 +515,7 @@ impl App {
 
     /// Menu entries for some tracks. Gives the playlist to add them to; None
     /// in it means a new one.
-    fn track_menu(&self, ui: &mut egui::Ui, tracks: &[usize]) -> Option<Option<i64>> {
+    pub(super) fn track_menu(&self, ui: &mut egui::Ui, tracks: &[usize]) -> Option<Option<i64>> {
         for (name, soon) in [("Play next", true), ("Add to queue", false)] {
             if ui.button(name).clicked() {
                 let mut s = self.playing.state();
@@ -510,7 +545,7 @@ impl App {
         to
     }
 
-    fn keep(&mut self, to: Option<i64>, tracks: &[usize]) {
+    pub(super) fn keep(&mut self, to: Option<i64>, tracks: &[usize]) {
         let paths = tracks.iter().map(|i| self.index.tracks[*i].path.clone());
         let paths: Vec<String> = paths.collect();
         match (to, &self.store) {
@@ -521,29 +556,6 @@ impl App {
             }
             _ => self.new_playlist(&paths),
         }
-    }
-
-    /// Covers side by side.
-    fn wall(&mut self, ui: &mut egui::Ui, albums: &[Album]) {
-        let gap = 12.0;
-        let room = ui.available_width() - 14.0;
-        let across = ((room + gap) / (150.0 + gap)).floor().max(1.0);
-        let side = (room + gap) / across - gap;
-        let height = side + 42.0;
-        ui.spacing_mut().item_spacing = Vec2::splat(gap);
-        let across = across as usize;
-        let lines = albums.len().div_ceil(across);
-        egui::ScrollArea::vertical()
-            .auto_shrink([false; 2])
-            .show_rows(ui, height, lines, |ui, rows| {
-                for line in rows {
-                    ui.horizontal(|ui| {
-                        for a in albums.iter().skip(line * across).take(across) {
-                            self.album_cell(ui, a, side);
-                        }
-                    });
-                }
-            });
     }
 
     fn album_cell(&mut self, ui: &mut egui::Ui, a: &Album, side: f32) {

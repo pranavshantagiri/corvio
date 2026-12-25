@@ -18,6 +18,11 @@ pub enum Icon {
     Shuffle,
     Repeat,
     RepeatOne,
+    Mic,
+    Menu,
+    Gear,
+    Small,
+    Large,
 }
 
 /// A push button. `on` makes it a switch that stays pressed and lights up.
@@ -28,6 +33,9 @@ pub struct Key {
     fill: Option<Color32>,
     ink: Option<Color32>,
     min: Vec2,
+    size: Option<f32>,
+    /// The symbol stands before the words, not in their place.
+    both: bool,
 }
 
 impl Key {
@@ -39,6 +47,8 @@ impl Key {
             fill: None,
             ink: None,
             min: Vec2::ZERO,
+            size: None,
+            both: false,
         }
     }
 
@@ -48,6 +58,21 @@ impl Key {
             icon: Some(icon),
             ..Self::new(name)
         }
+    }
+
+    /// A symbol and words.
+    #[allow(dead_code)]
+    pub fn with_icon(icon: Icon, name: &str) -> Self {
+        Self {
+            both: true,
+            ..Self::icon(icon, name)
+        }
+    }
+
+    /// The size of its text.
+    pub fn text(mut self, size: f32) -> Self {
+        self.size = Some(size);
+        self
     }
 
     pub fn on(mut self, on: bool) -> Self {
@@ -83,13 +108,15 @@ impl Widget for Key {
             (None, false) => self.ink.unwrap_or(t.text),
         };
         let height = ui.spacing().interact_size.y;
-        let font = egui::TextStyle::Button.resolve(ui.style());
+        let mut font = egui::TextStyle::Button.resolve(ui.style());
+        font.size = self.size.unwrap_or(font.size);
+        let sign = if self.both { font.size * 1.5 } else { 0.0 };
         let galley = self
             .icon
-            .is_none()
+            .is_none_or(|_| self.both)
             .then(|| ui.painter().layout_no_wrap(self.text.clone(), font, ink));
         let wide = galley.as_ref().map_or(height + 6.0, |g| {
-            g.size().x + 2.0 * ui.spacing().button_padding.x
+            g.size().x + sign + 2.0 * ui.spacing().button_padding.x
         });
         let size = Vec2::new(wide, height).max(self.min);
         let (rect, mut r) = ui.allocate_exact_size(size.round(), Sense::click());
@@ -127,8 +154,13 @@ impl Widget for Key {
                 c
             };
             match (galley, self.icon) {
-                (Some(g), _) => {
-                    let at = c - g.size() * 0.5;
+                (Some(g), i) => {
+                    let mut at = c - g.size() * 0.5;
+                    if let Some(i) = i {
+                        let c = Pos2::new(at.x - sign * 0.2, c.y);
+                        symbol(ui, i, c, (sign * 0.6).round(), ink);
+                        at.x += sign * 0.5;
+                    }
                     ui.painter().galley_with_override_text_color(at, g, ink);
                 }
                 (None, Some(i)) => symbol(ui, i, c, (size.y * 0.42).round(), ink),
@@ -140,7 +172,7 @@ impl Widget for Key {
                     .rect_stroke(rect.shrink(2.0), t.corner, s, egui::StrokeKind::Inside);
             }
         }
-        if self.icon.is_some() {
+        if self.icon.is_some() && !self.both {
             r = r.on_hover_text(self.text);
         }
         r
@@ -192,7 +224,7 @@ fn raised(ui: &Ui, rect: Rect, face: Color32, down: bool) -> f32 {
     sunk
 }
 
-fn symbol(ui: &Ui, icon: Icon, c: Pos2, size: f32, ink: Color32) {
+pub fn symbol(ui: &Ui, icon: Icon, c: Pos2, size: f32, ink: Color32) {
     let p = ui.painter();
     let h = size * 0.5;
     let tri = |x: f32, dir: f32| {
@@ -272,6 +304,40 @@ fn symbol(ui: &Ui, icon: Icon, c: Pos2, size: f32, ink: Color32) {
             if matches!(icon, Icon::RepeatOne) {
                 p.line_segment([at(0.0, -0.3), at(0.0, 0.35)], line);
             }
+        }
+        Icon::Mic => {
+            let line = Stroke::new((size * 0.11).max(1.3), ink);
+            let head = Rect::from_center_size(c - Vec2::new(0.0, h * 0.4), Vec2::new(h, h * 1.4));
+            p.rect_filled(head, h * 0.5, ink);
+            let arc = (0..=10).map(|k| {
+                let a = k as f32 / 10.0 * std::f32::consts::PI;
+                c + Vec2::new(a.cos() * h * 0.95, a.sin() * h * 0.8 - h * 0.1)
+            });
+            p.line(arc.collect(), line);
+            p.vline(c.x, c.y + h * 0.7..=c.y + h * 1.15, line);
+            p.hline(c.x - h * 0.5..=c.x + h * 0.5, c.y + h * 1.15, line);
+        }
+        Icon::Menu => {
+            for k in [-1.0, 0.0, 1.0] {
+                let y = c.y + k * h * 0.75;
+                p.hline(c.x - h..=c.x + h, y, Stroke::new(1.8, ink));
+            }
+        }
+        Icon::Gear => {
+            for k in 0..8 {
+                let d = Vec2::angled(k as f32 / 8.0 * std::f32::consts::TAU);
+                p.line_segment([c + d * h * 0.6, c + d * h * 1.1], Stroke::new(h * 0.42, ink));
+            }
+            p.circle_stroke(c, h * 0.62, Stroke::new(h * 0.40, ink));
+        }
+        Icon::Small => {
+            let r = Rect::from_center_size(c + Vec2::new(0.0, h * 0.6), Vec2::new(size * 1.1, h * 0.6));
+            p.rect_filled(r, 0.0, ink);
+        }
+        Icon::Large => {
+            let r = Rect::from_center_size(c, Vec2::new(size * 1.1, size * 0.9));
+            p.rect_stroke(r, 0.0, Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+            p.rect_filled(r.with_max_y(r.top() + h * 0.5), 0.0, ink);
         }
         Icon::Close => {
             let d = h * 0.7;

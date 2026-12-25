@@ -2,6 +2,62 @@
 
 What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](../PLAN.md).
 
+## 26 December 2026
+
+### Karaoke is a screen of its own
+
+**What:** the cover, title, time and three knobs (speed, key, volume) stand at the left and the lyrics fill the rest. The line being sung fills word by word, the next ones wait below it, and lamps count down to the next word after a pause. "Notes" swaps the words for the melody, with the lyrics at the right.
+
+One large microphone button records from where the song is, not from the beginning. A click in the waveform goes there at any time: while recording, what was sung is kept and recording goes on from there. Space plays and pauses, R records. Going to Karaoke no longer stops the song.
+
+**Why:** Phase 6b.4. Karaoke looked the same as Player, and the waveform did nothing while recording.
+
+**How:** `app/along.rs`. Recording from the middle uses what "From line N" did, which this replaces.
+
+**Checked:** pictures of the words, a recording, a take and the notes, at 1200 and 820 wide, in Black and Dusk, with a made-up voice. App tests (38). The test of the queue ran out of time twice while other programs used the whole processor and passed alone, so it now waits longer.
+
+**Not tested:** by ear, with a real microphone. The click into the waveform during a recording has no test yet.
+
+### Player is a deck
+
+**What:** a record that turns by hand, with an arm that shows how far the song has come and can be moved to go elsewhere. A click on the record plays or pauses. Beside it a lit display with the cover, time, sound and lyrics, and the queue. Below: play buttons, cue points, loop, ten faders, three knobs, level lamps for left and right, and Learn at the bottom right.
+
+The buttons 1 to 8, A and B now say what they do. "Cue 1" keeps the present moment and then shows its time; a click goes back to it. "Loop in" and "Loop out" are the ends of a part that repeats.
+
+**Why:** Phase 6b.3. Nobody could tell what 1 to 8, A and B were for, and Player had little to offer.
+
+**How:** `app/deck.rs`, with knobs, faders and displays from `hud.rs`: drag, wheel, arrow keys, Shift for small steps, double-click to reset. The part of the waveform that was played now has the colour of the song in Black too.
+
+**Checked:** pictures at 820, 1200 and 1600 wide in Black and Dusk. App tests (38).
+
+**Not tested:** turning the knobs and the arm by a real hand. Player now draws as often as Karaoke, since the record turns; what that costs has not been measured.
+
+### Library as the front page, one top bar, Back, a small bar
+
+**What:** Corvio opens on a wall of covers in different sizes. Each artist with several albums has a coloured block before them; the rest stand under "More". The wall can be grouped by artist, genre or decade, and a panel at the right filters by genre, decade and format. Covers lean towards the mouse. Crovious sits on their edges and hops when clicked or when his cover goes out of sight.
+
+The top bar is flat, with lines between the names. Learn is larger and has its own colour, Karaoke has a microphone. Start is gone, and so are the second set of Listen, Karaoke and Learn buttons below. Recordings are a view of the library, Review is a page of Words, and the File and Lyrics menus are behind one sign at the left.
+
+"Back to Karaoke" (or Learn) appears after leaving for another screen, with the place in the song. It goes on recording from there if a recording was going on. The sign beside Settings turns the window into a bar 46 high that stays on top. A click on the header picture goes from bars to wave to record and round again, never to nothing.
+
+**Why:** Phase 6b.1 and 6b.2, asked for after trying the build.
+
+**How:** `hud.rs` holds the shared parts, `app/shell.rs` the bar and the way back, `app/wall.rs` the wall. The tiles are laid out once for each width and choice of songs, not in every frame, and only those in sight are drawn. Covers are kept at 256 pixels instead of 200 (at most 240 of them, 63 MB of graphics memory instead of 38). Songs without an album get a cover for each artist, or they would be missing.
+
+**Checked:** pictures in Black and Dusk with 34 made-up songs. Tests: the wall has no holes at 2 to 8 columns, and leaving Karaoke for the warm-up and coming back returns to the same second. Core tests (120), app tests (38).
+
+**Not tested:** the small bar in a real window. A very large library. Going on with a recording after Back, by ear.
+
+### Genre and year from the files
+
+**What:** the library knows each song's genre and year. Every file is read once more after this update to fill them in.
+
+**Why:** the filters and groups of the new front page need them.
+
+**How:** the first of several genres counts, and the numbers old MP3 files hold ("17") become names ("Rock"). The first release counts before the date of a later edition.
+
+**Checked:** a test with written-out examples; 34 made-up FLAC and MP3 files.
+
 ## 24 December 2026
 
 ### M4A files start on time

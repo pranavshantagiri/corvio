@@ -308,15 +308,21 @@ impl App {
 
     /// The keys in the title bar of the Words screen, right to left.
     pub(super) fn dub_keys(&mut self, ui: &mut egui::Ui) {
-        if self.song.is_none() {
-            return;
-        }
-        for (dub, name) in [(true, "Dub"), (false, "Lyrics")] {
-            if ui.add(Key::new(name).on(self.dub.open == dub)).clicked() {
-                self.dub.open = dub;
+        for (review, dub, name) in [
+            (true, false, "Review"),
+            (false, true, "Dub"),
+            (false, false, "Lyrics"),
+        ] {
+            if self.song.is_none() && dub {
+                continue;
+            }
+            let on = self.reviewing == review && (review || self.dub.open == dub);
+            if ui.add(Key::new(name).on(on)).clicked() {
+                self.reviewing = review;
+                self.dub.open = dub && !review;
             }
         }
-        if !self.dub.open {
+        if !self.dub.open || self.reviewing || self.song.is_none() {
             return;
         }
         ui.add_space(10.0);
