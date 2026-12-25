@@ -210,7 +210,7 @@ impl App {
                     Pane::Eq => {
                         let tall = ui.available_height().clamp(90.0, 260.0);
                         self.eq_body(&mut ui, tall)
-                    },
+                    }
                 }
                 self.pane_grip(&mut ui, i, all);
             }

@@ -26,7 +26,11 @@ impl App {
                 self.record_row(ui);
             });
         egui::SidePanel::left("karaoke_song")
-            .exact_width(if ctx.screen_rect().width() > 1040.0 { 262.0 } else { 240.0 })
+            .exact_width(if ctx.screen_rect().width() > 1040.0 {
+                262.0
+            } else {
+                240.0
+            })
             .resizable(false)
             .frame(around(gap, 0, gap, gap))
             .show_separator_line(false)
@@ -79,7 +83,9 @@ impl App {
                 if self.has_dub() {
                     let mut dub = self.dub.sing;
                     let r = top.switch(&mut dub, "Dub");
-                    if r.on_hover_text("Your words instead of the song's").changed() {
+                    if r.on_hover_text("Your words instead of the song's")
+                        .changed()
+                    {
                         self.sing_dub(dub);
                     }
                 }
@@ -291,11 +297,19 @@ impl App {
             _ => None,
         };
         if let Some(left) = waiting.map(|s| s - pos).filter(|l| *l < 5.0) {
-            let y = if now.is_some() { y + gap * 0.55 } else { top - gap };
+            let y = if now.is_some() {
+                y + gap * 0.55
+            } else {
+                top - gap
+            };
             for k in 0..5 {
                 let x = rect.center().x + (k as f32 - 2.0) * size * 0.42;
                 let on = left > k as f64;
-                let c = if on { t.you } else { t.weak.gamma_multiply(0.25) };
+                let c = if on {
+                    t.you
+                } else {
+                    t.weak.gamma_multiply(0.25)
+                };
                 ui.painter().circle_filled(pos2(x, y), size * 0.09, c);
             }
         }

@@ -175,7 +175,11 @@ pub fn knob(ui: &mut Ui, v: &mut f64, d: &Dial, size: f32) -> Response {
         p.line_segment([c + dir * a, c + dir * b], Stroke::new(2.0, ink));
     }
     let round = size * 0.34;
-    p.circle_filled(c + vec2(0.0, size * 0.045), round, t.edge.gamma_multiply(0.8));
+    p.circle_filled(
+        c + vec2(0.0, size * 0.045),
+        round,
+        t.edge.gamma_multiply(0.8),
+    );
     let near = r.hovered() || r.dragged();
     let face = shade(t.key, if near { 0.10 } else { 0.0 });
     dome(p, c, round, shade(face, -0.12));
@@ -247,6 +251,85 @@ pub fn fader(ui: &mut Ui, v: &mut f64, d: &Dial, size: Vec2) -> Response {
     r
 }
 
+/// A value on a row of lamps, to drag along.
+pub fn bar(ui: &mut Ui, v: &mut f64, d: &Dial, size: Vec2) -> Response {
+    let t = th();
+    let (rect, mut r) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    if ui.is_enabled() {
+        let old = *v;
+        if let Some(at) = r.interact_pointer_pos() {
+            let f = ((at.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64;
+            let to = d.range.0 + f * (d.range.1 - d.range.0);
+            *v = (to / d.step).round() * d.step;
+        }
+        if r.has_focus() {
+            let n = |k| ui.input(|i| i.num_presses(k)) as f64;
+            *v += (n(egui::Key::ArrowRight) - n(egui::Key::ArrowLeft)) * d.step;
+        }
+        *v = v.clamp(d.range.0, d.range.1);
+        if *v != old {
+            r.mark_changed();
+        }
+    }
+    r.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *v, d.name));
+    let part = ((*v - d.range.0) / (d.range.1 - d.range.0)) as f32;
+    let near = r.hovered() || r.dragged() || r.has_focus();
+    let p = ui.painter();
+    p.rect_filled(rect, t.corner.min(6), t.edge);
+    p.rect_filled(rect.shrink(1.0), t.corner.min(5), t.well);
+    let inner = rect.shrink2(vec2(5.0, 5.0));
+    let n = (inner.width() / 7.0) as usize;
+    for k in 0..n {
+        let x = inner.left() + k as f32 * inner.width() / n as f32;
+        let lamp = Rect::from_min_size(pos2(x, inner.top()), vec2(4.5, inner.height()));
+        let on = (k as f32 + 0.5) / n as f32 <= part;
+        let c = if on {
+            t.song
+        } else {
+            t.weak.gamma_multiply(0.2)
+        };
+        p.rect_filled(lamp, 1.0, c);
+    }
+    let x = inner.left() + part * inner.width();
+    let grip = Rect::from_center_size(pos2(x, rect.center().y), vec2(7.0, rect.height() + 4.0));
+    let grip = grip.translate(vec2((3.5 - part * 7.0).clamp(-3.5, 3.5), 0.0));
+    p.rect_filled(grip.expand(1.0), 2.0, t.edge);
+    p.rect_filled(grip, 2.0, if near { t.lit } else { shade(t.key, 0.45) });
+    r
+}
+
+/// A switch that slides over, with a lamp.
+pub fn rocker(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
+    let t = th();
+    let (rect, mut r) = ui.allocate_exact_size(vec2(54.0, 24.0), Sense::click());
+    if r.clicked() {
+        *on = !*on;
+        r.mark_changed();
+    }
+    r.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *on, name));
+    let way = ui.ctx().animate_bool_with_time(r.id, *on, 0.10);
+    let near = r.hovered() || r.has_focus();
+    let p = ui.painter();
+    let round = if t.simple { 12 } else { 3 };
+    p.rect_filled(rect, round, t.edge);
+    let back = if *on {
+        t.you.gamma_multiply(0.45)
+    } else {
+        t.well
+    };
+    p.rect_filled(rect.shrink(1.0), round, back);
+    let grip = Rect::from_min_size(rect.min + vec2(2.0 + way * 24.0, 2.0), vec2(26.0, 20.0));
+    let face = shade(t.key, if near { 0.30 } else { 0.18 });
+    p.rect_filled(grip, round.min(10), face);
+    let lamp = if *on {
+        t.you
+    } else {
+        t.weak.gamma_multiply(0.4)
+    };
+    p.circle_filled(grip.center(), 3.5, lamp);
+    r
+}
+
 /// A ladder of lamps, from left to right.
 pub fn ladder(p: &Painter, r: Rect, level: f32) {
     let t = th();
@@ -285,9 +368,7 @@ pub fn tab(ui: &mut Ui, tab: &Tab) -> Response {
         _ => t.weak,
     };
     let font = FontId::proportional(tab.size);
-    let g = ui
-        .painter()
-        .layout_no_wrap(tab.name.to_owned(), font, ink);
+    let g = ui.painter().layout_no_wrap(tab.name.to_owned(), font, ink);
     let sign = if tab.icon.is_some() { tab.size } else { 0.0 };
     let gap = if tab.icon.is_some() && !tab.name.is_empty() {
         8.0
@@ -300,7 +381,11 @@ pub fn tab(ui: &mut Ui, tab: &Tab) -> Response {
     r.widget_info(|| WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), tab.on, tab.name));
     let p = ui.painter();
     let near = r.hovered() || r.has_focus();
-    let ink = if near && tab.color.is_none() { t.text } else { ink };
+    let ink = if near && tab.color.is_none() {
+        t.text
+    } else {
+        ink
+    };
     if let Some(c) = tab.color {
         let by = match (tab.on, near) {
             (true, _) => 0.26,
@@ -312,7 +397,11 @@ pub fn tab(ui: &mut Ui, tab: &Tab) -> Response {
         let by = if tab.on { 0.10 } else { 0.06 };
         fade(p, rect, Color32::TRANSPARENT, t.lit.gamma_multiply(by));
     }
-    let down = if r.is_pointer_button_down_on() { 1.0 } else { 0.0 };
+    let down = if r.is_pointer_button_down_on() {
+        1.0
+    } else {
+        0.0
+    };
     let mid = rect.center().y + down;
     let mut x = rect.left() + pad;
     if let Some(i) = tab.icon {
@@ -323,7 +412,9 @@ pub fn tab(ui: &mut Ui, tab: &Tab) -> Response {
     let up = g.size().y * 0.5;
     p.galley_with_override_text_color(pos2(x, mid - up), g, ink);
     if tab.on {
-        let line = rect.with_min_y(rect.bottom() - 2.0).shrink2(vec2(pad * 0.6, 0.0));
+        let line = rect
+            .with_min_y(rect.bottom() - 2.0)
+            .shrink2(vec2(pad * 0.6, 0.0));
         p.rect_filled(line, 1.0, tab.color.unwrap_or(t.song));
         let light = line.expand2(vec2(0.0, 5.0)).with_max_y(line.top());
         let c = tab.color.unwrap_or(t.song).gamma_multiply(0.22);
@@ -422,7 +513,12 @@ pub fn plate(
         }
     }
     p.add(m);
-    [place(0.0, 0.0), place(1.0, 0.0), place(1.0, 1.0), place(0.0, 1.0)]
+    [
+        place(0.0, 0.0),
+        place(1.0, 0.0),
+        place(1.0, 1.0),
+        place(0.0, 1.0),
+    ]
 }
 
 /// An outline around the corners a plate has.

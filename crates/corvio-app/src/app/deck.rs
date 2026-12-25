@@ -23,10 +23,15 @@ impl App {
         let frame = egui::Frame::new().fill(th().back()).inner_margin(gap);
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
             if self.song.is_none() {
-                section(ui, "Player", |_| {}, |ui| {
-                    self.shelf.covers.take_in(ui.ctx());
-                    self.wall_view(ui)
-                });
+                section(
+                    ui,
+                    "Player",
+                    |_| {},
+                    |ui| {
+                        self.shelf.covers.take_in(ui.ctx());
+                        self.wall_view(ui)
+                    },
+                );
                 return;
             }
             ui.spacing_mut().item_spacing = Vec2::splat(gap);
@@ -34,7 +39,11 @@ impl App {
             let wide = all.width() > 1080.0;
             let edge = if th().simple { 52.0 } else { 42.0 };
             let foot = 122.0 + edge;
-            let wave = if self.popped(Pane::Song) { 0.0 } else { 52.0 + gap };
+            let wave = if self.popped(Pane::Song) {
+                0.0
+            } else {
+                52.0 + gap
+            };
             let mut top = all;
             top.max.y = all.bottom() - foot - gap - wave;
             // The record, as large as the height allows.
@@ -79,8 +88,16 @@ impl App {
             pads: &self.pads,
         };
         let line = self.selected.filter(|_| self.tab == Tab::Practice);
-        let moved =
-            widgets::waveform(ui, &song.peaks, song.duration, &spans, line, pos, high, &marks);
+        let moved = widgets::waveform(
+            ui,
+            &song.peaks,
+            song.duration,
+            &spans,
+            line,
+            pos,
+            high,
+            &marks,
+        );
         match moved {
             Some(Move::To(t)) => self.jump(t, !ui.input(|i| i.pointer.any_down())),
             Some(Move::Edge(k, t)) if self.singing.is_none() && self.practice.is_none() => {
@@ -173,9 +190,7 @@ impl App {
         let at = needle(out + (inside - out) * done);
         let grip = Rect::from_center_size(at, Vec2::splat(34.0));
         let arm = ui.interact(grip, ui.id().with("arm"), Sense::drag());
-        arm.widget_info(|| {
-            egui::WidgetInfo::slider(true, done as f64 * 100.0, "Needle")
-        });
+        arm.widget_info(|| egui::WidgetInfo::slider(true, done as f64 * 100.0, "Needle"));
         if arm.hovered() || arm.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
@@ -254,7 +269,11 @@ impl App {
         if show.height() > 40.0 {
             show.min.y = show.max.y - 40.0;
         }
-        let kind = if self.set.visual == "Wave" { "Wave" } else { "Bars" };
+        let kind = if self.set.visual == "Wave" {
+            "Wave"
+        } else {
+            "Bars"
+        };
         let view = crate::visual::Show {
             kind,
             sound: &song.track.original,
@@ -418,7 +437,11 @@ impl App {
 
     /// Eight cue points and the loop, in two rows.
     pub(super) fn cues(&mut self, ui: &mut egui::Ui) {
-        let own = if ui.available_width() > 420.0 { 84.0 } else { 68.0 };
+        let own = if ui.available_width() > 420.0 {
+            84.0
+        } else {
+            68.0
+        };
         let w = (ui.available_width() - 5.0 * 4.0 - 10.0 - 2.0 * own) * 0.25;
         let size = vec2(w.min(84.0), 29.0);
         ui.spacing_mut().button_padding.x = 2.0;

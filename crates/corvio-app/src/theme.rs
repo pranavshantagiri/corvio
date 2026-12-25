@@ -474,12 +474,11 @@ mod tests {
     #[test]
     fn crovious_stands_out() {
         for (name, t) in BUILT_IN {
-            // In a simple theme the moon is behind him.
+            // He sits on the covers, with the panel behind him.
             let back = match t.picture {
                 // The sky at the upper right of the picture.
                 Picture::EndCredits => c(0x8CA8B3),
-                _ if t.simple => crate::mascot::moon(t),
-                _ => t.case,
+                _ => t.panel,
             };
             let (a, b) = (brightness(t.crow), brightness(back));
             assert!((a - b).abs() > 0.13, "{name}: {a:.2} on {b:.2}");

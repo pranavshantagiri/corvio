@@ -4,6 +4,22 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 ## 26 December 2026
 
+### Tests of the app are ready sooner
+
+**What:** while developing, the interface is compiled with less optimisation and only line numbers for debugging. The core keeps the full level, since sound needs it.
+
+**Why:** a change to one screen took 4 to 10 minutes to try on a busy computer.
+
+**Failed once:** after all 40 tests had passed, the test program did not end. Its threads kept running inside Windows and even a forced stop did not remove it. Seven more runs of single tests ended normally, the new code for a second start among them. The cause is not known; Corvio itself has not done this.
+
+### Settings: theme pictures, switches and rows of lamps
+
+**What:** each theme is shown as a small picture of itself. On and off are switches that slide over, numbers are rows of lamps to drag along.
+
+**Why:** Phase 6b.5.
+
+**Checked:** pictures in Black and Dusk, app tests.
+
 ### Karaoke is a screen of its own
 
 **What:** the cover, title, time and three knobs (speed, key, volume) stand at the left and the lyrics fill the rest. The line being sung fills word by word, the next ones wait below it, and lamps count down to the next word after a pause. "Notes" swaps the words for the melody, with the lyrics at the right.

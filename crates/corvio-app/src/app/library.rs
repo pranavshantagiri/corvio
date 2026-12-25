@@ -197,7 +197,8 @@ impl App {
                 tracks,
             }
         }));
-        albums.sort_by_cached_key(|a| (a.artist.to_lowercase(), a.name.to_lowercase(), a.tracks[0]));
+        albums
+            .sort_by_cached_key(|a| (a.artist.to_lowercase(), a.name.to_lowercase(), a.tracks[0]));
     }
 
     /// Look for new, changed and deleted files in the background.

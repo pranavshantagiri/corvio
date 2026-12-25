@@ -31,11 +31,7 @@ fn row(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
 
 fn yes(ui: &mut egui::Ui, name: &str, v: &mut bool) {
     row(ui, name, |ui| {
-        let text = if *v { "On" } else { "Off" };
-        let k = Key::new(text).on(*v).min_size(Vec2::new(48.0, 0.0));
-        if ui.add(k).clicked() {
-            *v = !*v;
-        }
+        crate::hud::rocker(ui, v, name);
     });
 }
 
@@ -70,14 +66,68 @@ fn num(
     unit: &str,
 ) {
     row(ui, name, |ui| {
-        ui.spacing_mut().slider_width = 200.0;
-        ui.add(
-            egui::Slider::new(v, range)
-                .step_by(step)
-                .fixed_decimals(0)
-                .suffix(unit),
-        );
+        let shown = format!("{v:.0}{unit}");
+        let d = crate::hud::Dial {
+            name,
+            shown: &shown,
+            range: (*range.start(), *range.end()),
+            step,
+            home: *range.start(),
+        };
+        crate::hud::bar(ui, v, &d, Vec2::new(240.0, 22.0));
+        ui.label(&shown);
     });
+}
+
+/// A theme as a small picture of itself. True when it is chosen.
+fn theme_card(ui: &mut egui::Ui, name: &str, t: &Theme, on: bool) -> bool {
+    use egui::{pos2, vec2, Rect};
+    let (r, resp) = ui.allocate_exact_size(vec2(158.0, 112.0), egui::Sense::click());
+    let kind = egui::WidgetType::Button;
+    resp.widget_info(|| egui::WidgetInfo::selected(kind, true, on, name));
+    let p = ui.painter();
+    let round = t.corner.min(10);
+    p.rect_filled(r, round, t.case);
+    let part = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(r.min + vec2(x, y), vec2(w, h));
+    p.rect_filled(part(8.0, 8.0, 142.0, 74.0), round, t.panel);
+    p.rect_filled(part(14.0, 14.0, 86.0, 40.0), round.min(6), t.well);
+    // A line of notes with a voice over it, a knob and three keys.
+    for (x, y, w) in [(20.0, 40.0, 16.0), (40.0, 32.0, 20.0), (64.0, 24.0, 28.0)] {
+        p.rect_filled(part(x, y, w, 5.0), 2.0, t.song);
+    }
+    let voice = [
+        (22.0, 45.0),
+        (38.0, 43.0),
+        (46.0, 36.0),
+        (62.0, 34.0),
+        (72.0, 28.0),
+    ];
+    let voice = voice.map(|(x, y)| r.min + vec2(x, y)).to_vec();
+    p.line(voice, egui::Stroke::new(2.0, t.you));
+    p.circle_filled(r.min + vec2(125.0, 34.0), 15.0, t.key);
+    let (a, b) = (r.min + vec2(128.0, 30.0), r.min + vec2(135.0, 23.0));
+    p.line_segment([a, b], egui::Stroke::new(2.0, t.lit));
+    for (k, c) in [t.song, t.key, t.key].into_iter().enumerate() {
+        p.rect_filled(
+            part(14.0 + 30.0 * k as f32, 61.0, 26.0, 14.0),
+            round.min(5),
+            c,
+        );
+    }
+    let at = pos2(r.left() + 10.0, r.bottom() - 15.0);
+    let font = egui::FontId::proportional(14.0);
+    p.text(at, egui::Align2::LEFT_CENTER, name, font, t.text);
+    let (line, c) = match (on, resp.hovered() || resp.has_focus()) {
+        (true, _) => (2.5, th().song),
+        (_, true) => (1.5, th().lit),
+        _ => (1.0, th().edge),
+    };
+    let line = egui::Stroke::new(line, c);
+    p.rect_stroke(r, round, line, egui::StrokeKind::Outside);
+    if on {
+        widgets::lamp(p, r.right_bottom() - vec2(14.0, 15.0), true);
+    }
+    resp.clicked()
 }
 
 /// Feedback goes to the project's page on GitHub, in the browser. Nothing is
@@ -523,13 +573,17 @@ impl App {
             |_| {},
             |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    let own = self.themes.iter().map(|t| t.0.clone());
-                    let built = theme::BUILT_IN.iter().map(|t| t.0.to_string());
-                    for name in built.chain(own).collect::<Vec<_>>() {
-                        ui.pick(&mut self.set.theme, name.clone(), name);
-                    }
+                    ui.spacing_mut().item_spacing = Vec2::splat(12.0);
+                    let own = self.themes.iter().map(|(n, t)| (n.clone(), *t));
+                    let built = theme::BUILT_IN.iter().map(|(n, t)| (n.to_string(), *t));
+                    let mut all: Vec<_> = built.chain(own).collect();
                     if !self.set.custom.is_empty() {
-                        ui.pick(&mut self.set.theme, "Custom".to_string(), "Custom");
+                        all.push(("Custom".into(), Theme::parse(&self.set.custom)));
+                    }
+                    for (name, t) in all {
+                        if theme_card(ui, &name, &t, self.set.theme == name) {
+                            self.set.theme = name;
+                        }
                     }
                 });
             },

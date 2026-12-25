@@ -64,13 +64,6 @@ pub fn load(ctx: &egui::Context, t: Theme) -> Option<TextureHandle> {
     Some(ctx.load_texture("crovious", pic, options))
 }
 
-/// The colour of the moon in simple themes.
-pub fn moon(t: Theme) -> Color32 {
-    let mix = |a: u8, b: u8| ((a as u16 * 3 + b as u16 * 2) / 5) as u8;
-    let (a, b) = (t.lit, t.text);
-    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
-}
-
 /// His size when `height` is what shows above the ledge.
 pub fn size(height: f32) -> Vec2 {
     Vec2::new(height / LEDGE * SHAPE, height)

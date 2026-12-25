@@ -10,7 +10,6 @@ pub enum Icon {
     Play,
     Pause,
     Stop,
-    Record,
     Back,
     Next,
     Close,
@@ -251,9 +250,6 @@ pub fn symbol(ui: &Ui, icon: Icon, c: Pos2, size: f32, ink: Color32) {
             bar(c.x + h * 0.55, h * 0.65);
         }
         Icon::Stop => bar(c.x, size),
-        Icon::Record => {
-            p.circle_filled(c, h, ink);
-        }
         Icon::Back => {
             bar(c.x - h, h * 0.4);
             p.add(tri(c.x + h * 0.15, -1.0));
@@ -326,12 +322,16 @@ pub fn symbol(ui: &Ui, icon: Icon, c: Pos2, size: f32, ink: Color32) {
         Icon::Gear => {
             for k in 0..8 {
                 let d = Vec2::angled(k as f32 / 8.0 * std::f32::consts::TAU);
-                p.line_segment([c + d * h * 0.6, c + d * h * 1.1], Stroke::new(h * 0.42, ink));
+                p.line_segment(
+                    [c + d * h * 0.6, c + d * h * 1.1],
+                    Stroke::new(h * 0.42, ink),
+                );
             }
             p.circle_stroke(c, h * 0.62, Stroke::new(h * 0.40, ink));
         }
         Icon::Small => {
-            let r = Rect::from_center_size(c + Vec2::new(0.0, h * 0.6), Vec2::new(size * 1.1, h * 0.6));
+            let r =
+                Rect::from_center_size(c + Vec2::new(0.0, h * 0.6), Vec2::new(size * 1.1, h * 0.6));
             p.rect_filled(r, 0.0, ink);
         }
         Icon::Large => {

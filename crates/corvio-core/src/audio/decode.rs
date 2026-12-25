@@ -104,6 +104,7 @@ fn year_in(s: &str) -> Option<i64> {
 
 /// The first of several genres. Old MP3 tags hold numbers: "(17)" or "17".
 fn genre_name(s: &str) -> String {
+    #[rustfmt::skip]
     const OLD: [&str; 80] = [
         "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop",
         "Jazz", "Metal", "New Age", "Oldies", "Other", "Pop", "R&B", "Rap", "Reggae", "Rock",

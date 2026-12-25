@@ -847,7 +847,10 @@ mod tests {
         let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo");
         let demo = demo.join("Corvio Demo - Line by Line.wav");
         let mut look = Look::new();
-        look.run(&format!("open:{};wait:0.5;click:Library;wait:0.1", demo.display()));
+        look.run(&format!(
+            "open:{};wait:0.5;click:Library;wait:0.1",
+            demo.display()
+        ));
         assert!(look.click("Line by Line"), "not among the recent songs");
         look.wait(0.3);
         assert!(look.app.state().app().tab == Tab::Player);
