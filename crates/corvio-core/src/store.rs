@@ -234,6 +234,15 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        if conn.prepare("SELECT genre FROM tracks LIMIT 0").is_err() {
+            conn.execute_batch(
+                "BEGIN;
+                 ALTER TABLE tracks ADD COLUMN genre TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE tracks ADD COLUMN year INTEGER NOT NULL DEFAULT 0;
+                 UPDATE tracks SET modified = 0;
+                 COMMIT;",
+            )?;
+        }
         if conn.prepare("SELECT hidden FROM songs LIMIT 0").is_err() {
             conn.execute_batch("ALTER TABLE songs ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")?;
         }
@@ -574,7 +583,8 @@ impl Store {
 
     pub fn tracks(&self) -> Result<Vec<TrackRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT path, title, artist, album, duration, size, modified, album_artist, number
+            "SELECT path, title, artist, album, duration, size, modified, album_artist, number,
+                    genre, year
              FROM tracks
              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, number, path COLLATE NOCASE",
         )?;
@@ -589,6 +599,8 @@ impl Store {
                 modified: r.get(6)?,
                 album_artist: r.get(7)?,
                 number: r.get(8)?,
+                genre: r.get(9)?,
+                year: r.get(10)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -598,9 +610,9 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         for t in tracks {
             self.conn.execute(
-                "INSERT OR REPLACE INTO tracks (path, title, artist, album, duration, size, modified, album_artist, number)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![t.path, t.title, t.artist, t.album, t.duration, t.size, t.modified, t.album_artist, t.number],
+                "INSERT OR REPLACE INTO tracks (path, title, artist, album, duration, size, modified, album_artist, number, genre, year)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![t.path, t.title, t.artist, t.album, t.duration, t.size, t.modified, t.album_artist, t.number, t.genre, t.year],
             )?;
         }
         Ok(tx.commit()?)

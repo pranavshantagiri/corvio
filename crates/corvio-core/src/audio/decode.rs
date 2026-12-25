@@ -27,6 +27,9 @@ pub struct TrackMeta {
     pub album_artist: Option<String>,
     /// Place on the album: 1000 for each disc, plus the track.
     pub number: i64,
+    pub genre: Option<String>,
+    /// 0 if the file does not say.
+    pub year: i64,
     /// Lyrics embedded in the tags (ID3 USLT, Vorbis LYRICS/UNSYNCEDLYRICS,
     /// MP4 ©lyr). May be LRC-formatted.
     pub lyrics: Option<String>,
@@ -93,6 +96,37 @@ fn first_number(s: &str) -> i64 {
     s[..end].parse().unwrap_or(0).min(999)
 }
 
+/// "1973-03-01" is 1973.
+fn year_in(s: &str) -> Option<i64> {
+    let y = s.trim().get(..4)?.parse().ok()?;
+    (1000..=2999).contains(&y).then_some(y)
+}
+
+/// The first of several genres. Old MP3 tags hold numbers: "(17)" or "17".
+fn genre_name(s: &str) -> String {
+    const OLD: [&str; 80] = [
+        "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop",
+        "Jazz", "Metal", "New Age", "Oldies", "Other", "Pop", "R&B", "Rap", "Reggae", "Rock",
+        "Techno", "Industrial", "Alternative", "Ska", "Death Metal", "Pranks", "Soundtrack",
+        "Euro-Techno", "Ambient", "Trip-Hop", "Vocal", "Jazz+Funk", "Fusion", "Trance",
+        "Classical", "Instrumental", "Acid", "House", "Game", "Sound Clip", "Gospel", "Noise",
+        "Alternative Rock", "Bass", "Soul", "Punk", "Space", "Meditative", "Instrumental Pop",
+        "Instrumental Rock", "Ethnic", "Gothic", "Darkwave", "Techno-Industrial", "Electronic",
+        "Pop-Folk", "Eurodance", "Dream", "Southern Rock", "Comedy", "Cult", "Gangsta", "Top 40",
+        "Christian Rap", "Pop/Funk", "Jungle", "Native American", "Cabaret", "New Wave",
+        "Psychedelic", "Rave", "Showtunes", "Trailer", "Lo-Fi", "Tribal", "Acid Punk",
+        "Acid Jazz", "Polka", "Retro", "Musical", "Rock & Roll", "Hard Rock",
+    ];
+    let s = s.split([';', '\0']).next().unwrap_or("").trim();
+    let number = s.strip_prefix('(').and_then(|x| x.split_once(')'));
+    let (number, rest) = number.unwrap_or((s, ""));
+    if !rest.trim().is_empty() {
+        return rest.trim().into();
+    }
+    let old = number.parse::<usize>().ok().and_then(|n| OLD.get(n));
+    old.map_or(s, |g| g).to_string()
+}
+
 fn apply_tags(meta: &mut TrackMeta, rev: &symphonia::core::meta::MetadataRevision) {
     for tag in rev.tags() {
         match tag.std_key {
@@ -106,6 +140,16 @@ fn apply_tags(meta: &mut TrackMeta, rev: &symphonia::core::meta::MetadataRevisio
             Some(StandardTagKey::DiscNumber) => {
                 let disc = first_number(&tag.value.to_string());
                 meta.number = disc * 1000 + meta.number % 1000;
+            }
+            Some(StandardTagKey::Genre) => {
+                meta.genre = Some(genre_name(&tag.value.to_string())).filter(|g| !g.is_empty());
+            }
+            // The first release says more than a remaster's date.
+            Some(StandardTagKey::OriginalDate) => {
+                meta.year = year_in(&tag.value.to_string()).unwrap_or(meta.year);
+            }
+            Some(StandardTagKey::Date | StandardTagKey::ReleaseDate) if meta.year == 0 => {
+                meta.year = year_in(&tag.value.to_string()).unwrap_or(0);
             }
             Some(StandardTagKey::Lyrics) => meta.lyrics = Some(tag.value.to_string()),
             _ => {
@@ -457,6 +501,14 @@ mod tests {
         );
         assert_eq!(b.len(), 132_300);
         assert!((4980..5010).contains(&first.unwrap()));
+    }
+
+    #[test]
+    fn genres_and_years_are_tidied() {
+        let g = ["(17)", "17", "(4)Eurodisco", "Rock; Pop", " Folk ", ""].map(genre_name);
+        assert_eq!(g, ["Rock", "Rock", "Eurodisco", "Rock", "Folk", ""]);
+        let y = ["1973-03-01", "1999", "99", "Unknown", "2004\u{e9}"].map(year_in);
+        assert_eq!(y, [Some(1973), Some(1999), None, None, Some(2004)]);
     }
 
     #[test]

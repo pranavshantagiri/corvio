@@ -28,6 +28,9 @@ pub struct TrackRow {
     pub album_artist: String,
     /// See [`crate::audio::decode::TrackMeta::number`].
     pub number: i64,
+    pub genre: String,
+    /// 0 if the file does not say.
+    pub year: i64,
     pub duration: f64,
     pub size: i64,
     pub modified: i64,
@@ -85,6 +88,8 @@ fn read_row((path, size, modified): &(PathBuf, i64, i64)) -> TrackRow {
         album: meta.album.unwrap_or_default(),
         album_artist: meta.album_artist.unwrap_or_default(),
         number: meta.number,
+        genre: meta.genre.unwrap_or_default(),
+        year: meta.year,
         duration: duration.unwrap_or(0.0),
         size: *size,
         modified: *modified,
