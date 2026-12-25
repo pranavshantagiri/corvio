@@ -154,12 +154,12 @@ Asked for on 26 December 2026 after trying the build. An 80s hi-fi console with 
 - [x] Its own screen: cover and controls at the left, lyrics over the rest; a second view with the notes
 - [x] Click the waveform to go there, also while recording; Record begins there
 ### 6b.5 Other screens
-- [ ] Words: a starter set of singing words; review becomes part of it
-- [ ] Warm-up: larger controls; a guided routine and links to trusted voice material at the right
-- [ ] Settings: theme cards, knobs and switches
+- [x] Words: a starter set of singing words; review becomes part of it
+- [x] Warm-up: larger controls; a guided routine and links to trusted voice material at the right
+- [x] Settings: theme cards, knobs and switches
 ### 6b.6 Check
 - [ ] A critic looks at every screen; pictures at 1200 and 820 wide, in Black and Dusk
-- [ ] Opening a second copy brings the first one forward
+- [x] Opening a second copy brings the first one forward
 
 ## Phase 7: Band (design 8, R9)
 - [ ] Rooms: one person opens a room, the others on the same Wi-Fi see it and join; no account

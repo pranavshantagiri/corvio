@@ -12,6 +12,16 @@ What was done, why, and what came of it. Newest first. Tasks are in [PLAN.md](..
 
 **Failed once:** after all 40 tests had passed, the test program did not end. Its threads kept running inside Windows and even a forced stop did not remove it. Seven more runs of single tests ended normally, the new code for a second start among them. The cause is not known; Corvio itself has not done this.
 
+### Starting Corvio again brings it forward
+
+**What:** a second start shows the window that is already open, opens the song it was given there, and ends. A copy with its own `CorvioData` folder still runs beside it.
+
+**Why:** Phase 6b.6. A slow start made people click again, and then several copies opened and shared one library.
+
+**How:** `one.rs`. The first copy holds a named Windows event for its data folder and a thread sleeps until somebody rings it. Windows removes the event with the program, so a crash leaves nothing behind. No new package, no network port.
+
+**Checked:** a test with two folders: a start before the first one listens is not lost, and the song arrives with its full path. In a real window on a hidden desktop: the minimised window came back and opened the song, and the second program ended, twice out of twice.
+
 ### Settings: theme pictures, switches and rows of lamps
 
 **What:** each theme is shown as a small picture of itself. On and off are switches that slide over, numbers are rows of lamps to drag along.

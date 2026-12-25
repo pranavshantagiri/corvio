@@ -12,6 +12,7 @@ clicks don't arrive: Windows knows that the real mouse is elsewhere. Steps:
     close:Corvio Queue          the same, as Alt+F4 does
     crash                       end it without warning and start it again
     set:name=value              a setting, before the program starts
+    again:song.wav              start it once more, with or without a song
     block:Voices                a file in place of this data folder, so it cannot be written
 """
 import ctypes as c, os, shutil, sqlite3, subprocess, sys, tempfile, time
@@ -119,6 +120,17 @@ def main():
                 end = time.time() + 30
                 while not windows(desk) and time.time() < end:
                     time.sleep(0.2)
+            elif what == "again":
+                more, t = Info(), time.time()
+                again = line if not arg else subprocess.list2cmdline([os.path.join(home, os.path.basename(exe)), arg])
+                assert kernel.CreateProcessW(None, c.create_unicode_buffer(again), None, None, False,
+                                             0x08000000, None, home, c.byref(start), c.byref(more))
+                gone = kernel.WaitForSingleObject(more.process, 60000) == 0
+                print(f"the second copy {'ended' if gone else 'is still there'} after {time.time() - t:.1f} s")
+                if not gone:
+                    kernel.TerminateProcess(more.process, 0)
+                time.sleep(1.5)
+                print("  ".join(f"{n} {'minimised' if user.IsIconic(h) else 'shown'}" for n, h, _ in windows(desk)))
             elif what == "cost":
                 a, t = used(info.process), time.time()
                 time.sleep(float(arg))

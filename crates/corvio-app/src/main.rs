@@ -11,6 +11,8 @@ mod keys;
 #[cfg(test)]
 mod look;
 mod mascot;
+#[cfg(windows)]
+mod one;
 mod playing;
 mod practice;
 mod scene;
@@ -22,6 +24,12 @@ mod visual;
 mod widgets;
 
 fn main() -> eframe::Result<()> {
+    // "Open with", or a file dropped on the exe.
+    let song = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    #[cfg(windows)]
+    let Some(bell) = one::first(&app::own_data_dir(), song.as_deref()) else {
+        return Ok(());
+    };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
         .expect("the icon is built in");
     let options = eframe::NativeOptions {
@@ -36,11 +44,15 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Corvio",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             let mut app = app::App::new(cc);
-            // "Open with", or a file dropped on the exe.
-            if let Some(path) = std::env::args_os().nth(1) {
-                app.open_song(path.into());
+            #[cfg(windows)]
+            {
+                let ctx = cc.egui_ctx.clone();
+                app.called = Some(bell.listen(move || ctx.request_repaint()));
+            }
+            if let Some(path) = song {
+                app.open_song(path);
             } else {
                 app.reopen_last();
             }
